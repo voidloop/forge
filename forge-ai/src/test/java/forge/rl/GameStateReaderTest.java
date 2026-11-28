@@ -33,7 +33,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
 import java.util.stream.Collectors;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -251,13 +250,10 @@ public class GameStateReaderTest {
         counter.setHostCard(fixture.game().getAction().moveToStack(counterSource, counter));
         fixture.game().getStack().add(counter);
         var state = new GameStateReader(fixture.game(), fixture.observer()).snapshot();
-        Set<Object> ids = rows(state, "cards").stream().map(card -> card.get("id")).collect(Collectors.toSet());
-        ids.addAll(rows(state, "players").stream().map(player -> player.get("id")).toList());
         assertEquals(rows(state, "stack").size(), 2);
         Object centaurSourceId = namedCard(state, "Centaur Courser").get("id");
         Map<?, ?> stackItem = rows(state, "stack").stream()
                 .filter(item -> centaurSourceId.equals(item.get("source"))).findFirst().orElseThrow();
-        assertTrue(ids.contains(stackItem.get("source")));
         assertNotNull(stackItem.get("description"));
         Object counterSourceId = namedCard(state, "Counterspell").get("id");
         Map<?, ?> counterItem = rows(state, "stack").stream()
@@ -267,7 +263,7 @@ public class GameStateReaderTest {
         assertEquals(rows(state, "combat").size(), 1);
         Map<?, ?> assignment = rows(state, "combat").get(0);
         assertEquals(assignment.get("attacker"), namedCard(state, "Grizzly Bears").get("id"));
-        assertTrue(ids.contains(assignment.get("defender")));
+        assertEquals(assignment.get("defender"), "p1");
         assertEquals(assignment.get("blockers"), List.of(namedCard(state, "Runeclaw Bear").get("id")));
         assertDetachedData(state);
 

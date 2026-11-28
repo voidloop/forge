@@ -106,7 +106,7 @@ public final class GameStateReader {
         for (Player player : game.getRegisteredPlayers()) {
             playerIds.put(player, "p" + seat++);
         }
-        if (observer.getGame() != game || !playerIds.containsKey(observer)) {
+        if (!playerIds.containsKey(observer)) {
             throw new IllegalArgumentException("Observer must belong to this game");
         }
         cardIds.clear();
@@ -169,7 +169,7 @@ public final class GameStateReader {
             int count = 0;
             for (Card card : player.getCardsIn(zone, false)) {
                 count++;
-                if (canObserve(card)) {
+                if (card.getView().canBeShownTo(observer.getView())) {
                     shown.add(card);
                 }
             }
@@ -190,20 +190,13 @@ public final class GameStateReader {
         }
     }
 
-    private boolean canObserve(final Card card) {
-        return card.getView().canBeShownTo(observer.getView());
-    }
-
-    private boolean knowsIdentity(final Card card) {
-        return canObserve(card) && card.getView().canFaceDownBeShownTo(observer.getView());
-    }
-
     private Map<String, Object> readCard(final Card card) {
-        boolean known = knowsIdentity(card);
+        CardView view = card.getView();
+        boolean known = view.canFaceDownBeShownTo(observer.getView());
         if (known) {
             knownCardIds.put(card, cardIds.get(card));
         }
-        CardView.CardStateView current = card.getView().getCurrentState();
+        CardView.CardStateView current = view.getCurrentState();
         Map<String, Object> knownFace = readKnownFace(card, known);
         String name = known ? current.getName() : null;
         if (knownFace != null) {
