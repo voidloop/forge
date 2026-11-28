@@ -7,6 +7,7 @@ import forge.game.GameEntity;
 import forge.game.card.Card;
 import forge.game.card.CardView;
 import forge.game.combat.Combat;
+import forge.game.keyword.Keyword;
 import forge.game.player.Player;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
@@ -219,7 +220,11 @@ public final class GameStateReader {
             }
         }
         List<String> keywords = new ArrayList<>();
-        card.getKeywords().forEach(keyword -> keywords.add(keyword.getOriginal()));
+        for (var keyword : card.getUnhiddenKeywords()) {
+            if (keyword.getKeyword() != Keyword.UNDEFINED) {
+                keywords.add(keyword.getOriginal());
+            }
+        }
         ZoneType zone = card.getZone().getZoneType();
         boolean onBattlefield = zone == ZoneType.Battlefield;
         Player controller = onBattlefield || zone == ZoneType.Stack ? card.getController() : null;

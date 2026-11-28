@@ -38,7 +38,11 @@ public final class PlayerControllerRl extends PlayerControllerAi {
         for (var source : sources) {
             var printed = source.getSpellAbilities();
             for (var ability : source.getAllPossibleAbilities(player, true)) {
-                if (ability.isSpell() && (!actionable.contains(source.getView()) || getAi().hasFailedToCast(ability))) {
+                if (getAi().hasFailedToCast(ability)) {
+                    continue;
+                }
+                // Each pilot card has at most one nonmana play in its current zone.
+                if (!ability.isLandAbility() && !ability.isManaAbility() && !actionable.contains(source.getView())) {
                     continue;
                 }
                 String kind = ability.isLandAbility() ? "land" : ability.isSpell() ? "spell" : "ability";

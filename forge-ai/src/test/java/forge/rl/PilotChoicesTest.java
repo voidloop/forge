@@ -87,6 +87,29 @@ public class PilotChoicesTest {
     }
 
     @Test
+    public void lathlissActivationRequiresPayableManaAtEachPriority() {
+        var position = position((state, actions) ->
+                Math.max(0, source(actions, ref(state, "Lathliss, Dragon Queen"))));
+        var me = position.actor();
+        var dragon = position.add(me, ZoneType.Battlefield, "Lathliss, Dragon Queen");
+        var mountain = position.add(me, ZoneType.Battlefield, "Mountain");
+        assertNull(position.choose());
+
+        var forest = position.add(me, ZoneType.Battlefield, "Forest");
+        var selected = position.choose().get(0);
+        assertSame(selected.getHostCard(), dragon);
+        assertFalse(mountain.isTapped());
+        assertFalse(forest.isTapped());
+        me.getController().playChosenSpellAbility(selected);
+        assertEquals(position.game().getStack().size(), 1);
+        assertTrue(mountain.isTapped());
+        assertTrue(forest.isTapped());
+        assertNull(position.choose());
+        position.game().getStack().resolveStack();
+        assertEquals(dragon.getNetPower(), 7);
+    }
+
+    @Test
     public void rabidBiteUsesTheInheritedAiForBothTargets() {
         var position = position((state, actions) -> source(actions, ref(state, "Rabid Bite")));
         var me = position.actor();

@@ -120,6 +120,17 @@ public class GameStateReaderTest {
     }
 
     @Test
+    public void keywordsIncludeVisibleRulesAndExcludeForgeScriptDirectives() {
+        Fixture fixture = fixture();
+        add(fixture, fixture.observer(), ZoneType.Hand, "Cavern of Souls");
+        add(fixture, fixture.observer(), ZoneType.Hand, "Volcanic Dragon");
+        var state = new GameStateReader(fixture.game(), fixture.observer()).snapshot();
+        assertEquals(namedCard(state, "Cavern of Souls").get("keywords"), List.of());
+        var dragon = (List<?>) namedCard(state, "Volcanic Dragon").get("keywords");
+        assertTrue(dragon.containsAll(List.of("Flying", "Haste")));
+    }
+
+    @Test
     public void publicFaceDownObjectDoesNotRevealItsIdentity() {
         Fixture fixture = fixture();
         Card hidden = add(fixture, fixture.opponent(), ZoneType.Battlefield, "Grizzly Bears");
