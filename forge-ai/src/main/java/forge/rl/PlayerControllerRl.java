@@ -15,6 +15,8 @@ import java.util.Objects;
 
 /** The Gym chooses the priority action; Forge's AI supplies its targets and execution. */
 public final class PlayerControllerRl extends PlayerControllerAi {
+    private record Choice(Map<String, Object> row, SpellAbility ability) {}
+
     private final IPriorityChoices choices;
     private final GameStateReader reader;
 
@@ -27,9 +29,8 @@ public final class PlayerControllerRl extends PlayerControllerAi {
     @Override
     public List<SpellAbility> chooseSpellAbilityToPlay() {
         var observation = reader.snapshot();
-        var actions = new ArrayList<Map<String, Object>>();
-        var abilities = new ArrayList<SpellAbility>();
-        actions.add(Map.of("kind", "pass"));
+        var menu = new ArrayList<Choice>();
+        menu.add(new Choice(Map.of("kind", "pass"), null));
 
         var sources = new CardCollection(player.getCardsIn(ZoneType.Hand));
         sources.addAll(player.getCardsIn(ZoneType.Battlefield));
@@ -46,16 +47,16 @@ public final class PlayerControllerRl extends PlayerControllerAi {
                     continue;
                 }
                 String kind = ability.isLandAbility() ? "land" : ability.isSpell() ? "spell" : "ability";
-                actions.add(Map.of("kind", kind, "source", Objects.requireNonNull(reader.knownCardReference(source)),
-                        "slot", printed.indexOf(ability), "description", ability.toString()));
-                abilities.add(ability);
+                Map<String, Object> row = Map.of("kind", kind, "source", Objects.requireNonNull(reader.knownCardReference(source)),
+                        "slot", printed.indexOf(ability), "description", ability.toString());
+                menu.add(new Choice(row, ability));
             }
         }
 
         while (true) {
-            int index = choices.pick(observation, actions);
-            if (index == 0) return null;
-            var chosen = abilities.get(index - 1);
+            int index = choices.pick(observation, menu.stream().map(Choice::row).toList());
+            var chosen = menu.get(index).ability();
+            if (chosen == null) return null;
             if (chosen.getAllTargetChoices().isEmpty()) return List.of(chosen);
             // Rabid Bite's AI chooses the parent and sub-ability targets together.
             // Start with fresh targets and invoke the native chooser once on the root.
@@ -64,8 +65,7 @@ public final class PlayerControllerRl extends PlayerControllerAi {
                 return List.of(chosen);
             }
             clearTargets(chosen);
-            actions.remove(index);
-            abilities.remove(index - 1);
+            menu.remove(index);
         }
     }
 
