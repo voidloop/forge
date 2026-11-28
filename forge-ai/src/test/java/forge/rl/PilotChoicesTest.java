@@ -15,7 +15,6 @@ import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
 import forge.game.spellability.SpellAbility;
 import forge.game.zone.ZoneType;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.testng.annotations.BeforeClass;
@@ -73,7 +72,7 @@ public class PilotChoicesTest {
             var lands = actions.stream().filter(a -> "land".equals(a.get("kind"))).toList();
             assertEquals(lands.size(), 2);
             assertNotEquals(lands.get(0).get("source"), lands.get(1).get("source"));
-            assertTrue(source(actions, ref(state, "Ghalta, Primal Hunger")) >= 0);
+            assertEquals(source(actions, ref(state, "Ghalta, Primal Hunger")), -1);
             assertEquals(source(actions, ref(state, "Llanowar Elves")), -1);
             assertTrue(source(actions, ref(state, "Druid of the Cowl")) >= 0);
             return actions.indexOf(Map.of("kind", "pass"));
@@ -81,7 +80,6 @@ public class PilotChoicesTest {
         var me = position.actor();
         position.add(me, ZoneType.Hand, "Forest");
         position.add(me, ZoneType.Hand, "Forest");
-        // Native candidates may still need more mana than is available.
         position.add(me, ZoneType.Hand, "Ghalta, Primal Hunger");
         position.add(me, ZoneType.Battlefield, "Llanowar Elves").setSickness(true);
         position.add(me, ZoneType.Battlefield, "Druid of the Cowl").setSickness(false);
@@ -107,6 +105,9 @@ public class PilotChoicesTest {
     @Test
     public void hauntTheNetworkTargetsTheOpponentOnItsSubAbility() {
         var position = position((state, actions) -> Math.max(0, source(actions, ref(state, "Haunt the Network"))));
+        for (String land : List.of("Island", "Swamp", "Island", "Island", "Island")) {
+            position.add(position.actor(), ZoneType.Battlefield, land);
+        }
         position.add(position.actor(), ZoneType.Hand, "Haunt the Network");
         var selected = position.choose();
         assertNotNull(selected, "Forge AI should be able to choose the opponent");
@@ -131,12 +132,10 @@ public class PilotChoicesTest {
     }
 
     @Test
-    public void missingTargetsLeavePriorityWithTheGym() {
-        var offered = new ArrayList<Boolean>();
+    public void missingTargetsExcludePlummet() {
         var position = position((state, actions) -> {
             int plummet = source(actions, ref(state, "Plummet"));
-            offered.add(plummet >= 0);
-            if (offered.size() == 1) return plummet;
+            assertEquals(plummet, -1);
             return actions.indexOf(Map.of("kind", "pass"));
         });
         var me = position.actor();
@@ -144,6 +143,5 @@ public class PilotChoicesTest {
         position.add(me, ZoneType.Battlefield, "Forest");
         position.add(me, ZoneType.Battlefield, "Forest");
         assertNull(position.choose());
-        assertEquals(offered, List.of(true, false));
     }
 }

@@ -1,5 +1,6 @@
 package forge.rl;
 
+import forge.ai.AvailableActions;
 import forge.ai.PlayerControllerAi;
 import forge.game.Game;
 import forge.game.card.CardCollection;
@@ -32,9 +33,14 @@ public final class PlayerControllerRl extends PlayerControllerAi {
 
         var sources = new CardCollection(player.getCardsIn(ZoneType.Hand));
         sources.addAll(player.getCardsIn(ZoneType.Battlefield));
+        // A timed-out UI scan marks unchecked cards playable. Allow the pilot scan to finish.
+        var actionable = AvailableActions.collectActionable(player, Integer.MAX_VALUE);
         for (var source : sources) {
             var printed = source.getSpellAbilities();
             for (var ability : source.getAllPossibleAbilities(player, true)) {
+                if (ability.isSpell() && (!actionable.contains(source.getView()) || getAi().hasFailedToCast(ability))) {
+                    continue;
+                }
                 String kind = ability.isLandAbility() ? "land" : ability.isSpell() ? "spell" : "ability";
                 actions.add(Map.of("kind", kind, "source", Objects.requireNonNull(reader.knownCardReference(source)),
                         "slot", printed.indexOf(ability), "description", ability.toString()));
