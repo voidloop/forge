@@ -3,7 +3,6 @@ package forge.rl;
 import forge.ai.AvailableActions;
 import forge.ai.PlayerControllerAi;
 import forge.game.Game;
-import forge.game.card.CardCollection;
 import forge.game.player.Player;
 import forge.game.spellability.SpellAbility;
 import forge.game.zone.ZoneType;
@@ -32,8 +31,7 @@ public final class PlayerControllerRl extends PlayerControllerAi {
         var menu = new ArrayList<Choice>();
         menu.add(new Choice(Map.of("kind", "pass"), null));
 
-        var sources = new CardCollection(player.getCardsIn(ZoneType.Hand));
-        sources.addAll(player.getCardsIn(ZoneType.Battlefield));
+        var sources = player.getCardsIn(ZoneType.Hand, ZoneType.Battlefield);
         // A timed-out UI scan marks unchecked cards playable. Allow the pilot scan to finish.
         var actionable = AvailableActions.collectActionable(player, Integer.MAX_VALUE);
         for (var source : sources) {
