@@ -170,7 +170,8 @@ public class ManaPool extends ManaConversionMatrix implements Iterable<Mana> {
         }
 
         owner.updateManaForView();
-        owner.getGame().fireEvent(new GameEventManaPool(owner, EventValueChangeType.Cleared, null));
+        owner.getGame().fireEvent(new GameEventManaPool(owner.getView(), EventValueChangeType.Cleared, null,
+                isEndOfPhase ? cleared.size() : 0));
         return cleared;
     }
 

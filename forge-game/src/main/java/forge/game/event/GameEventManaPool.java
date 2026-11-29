@@ -7,7 +7,12 @@ import forge.game.player.Player;
 import forge.game.player.PlayerView;
 import forge.util.Lang;
 
-public record GameEventManaPool(PlayerView player, EventValueChangeType mode, Set<MagicColor.Color> colors) implements GameEvent {
+public record GameEventManaPool(PlayerView player, EventValueChangeType mode, Set<MagicColor.Color> colors,
+                                int expiredAtPhaseEnd) implements GameEvent {
+
+    public GameEventManaPool(PlayerView player, EventValueChangeType mode, Set<MagicColor.Color> colors) {
+        this(player, mode, colors, 0);
+    }
 
     public GameEventManaPool(Player player, EventValueChangeType mode, Set<MagicColor.Color> colors) {
         this(PlayerView.get(player), mode, colors);
