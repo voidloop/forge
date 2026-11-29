@@ -272,10 +272,15 @@ public final class GameStateReader {
                 addTargets(part.getTargetChoices(), targets);
             }
             Card source = item.getSourceCard();
+            SpellAbility ability = item.getSpellAbility();
+            boolean knownSource = knownCardIds.containsKey(source);
+            // MagicStack copies activated abilities and keeps the original on the copy.
+            int slot = knownSource ? source.getSpellAbilities().indexOf(
+                    Objects.requireNonNullElse(ability.getOriginalAbility(), ability)) : -1;
             result.add(data("id", stackIds.get(item), "position", position++,
                     "source", cardIds.get(source), "controller", playerIds.get(item.getActivatingPlayer()),
-                    "kind", stackKind(item),
-                    "description", knownCardIds.containsKey(source) ? item.getSpellAbility().getDescription() : null,
+                    "kind", stackKind(item), "slot", slot,
+                    "description", knownSource ? ability.getDescription() : null,
                     "targets", targets));
         }
         return result;

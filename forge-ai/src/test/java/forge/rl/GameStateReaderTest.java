@@ -275,7 +275,30 @@ public class GameStateReaderTest {
         Map<?, ?> unboundItem = rows(withoutSource, "stack").stream()
                 .filter(item -> stackItem.get("id").equals(item.get("id"))).findFirst().orElseThrow();
         assertNull(unboundItem.get("source"));
+        assertEquals(unboundItem.get("slot"), -1);
         assertNull(unboundItem.get("description"), "An unbound source must not disclose text through its LKI view");
+    }
+
+    @Test
+    public void stackDistinguishesTwoActivatedAbilitiesOfBrightling() {
+        Fixture fixture = fixture();
+        Card source = add(fixture, fixture.observer(), ZoneType.Battlefield, "Brightling");
+        var abilities = source.getSpellAbilities();
+        var reader = new GameStateReader(fixture.game(), fixture.opponent());
+        for (String keyword : List.of("Vigilance", "Lifelink")) {
+            SpellAbility ability = abilities.stream()
+                    .filter(sa -> keyword.equals(sa.getParam("KW"))).findFirst().orElseThrow();
+            ability.setActivatingPlayer(fixture.observer());
+            fixture.game().getStack().add(ability);
+            var state = reader.snapshot();
+            var top = rows(state, "stack").get(0);
+            assertEquals(top.get("kind"), "activated_ability");
+            assertEquals(top.get("source"), namedCard(state, "Brightling").get("id"));
+            assertEquals(top.get("targets"), List.of());
+            assertEquals(top.get("slot"), abilities.indexOf(ability));
+        }
+        var stack = rows(reader.snapshot(), "stack");
+        assertNotEquals(stack.get(0).get("slot"), stack.get(1).get("slot"));
     }
 
     @Test
