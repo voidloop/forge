@@ -211,6 +211,33 @@ public class GameStateReaderTest {
     }
 
     @Test
+    public void copiableFacePreservesVariableStatsAndOmitsInapplicableExpressions() {
+        Fixture f = fixture();
+        Card lhurgoyf = add(f, f.opponent(), ZoneType.Battlefield, "Lhurgoyf");
+        add(f, f.observer(), ZoneType.Hand, "Nissa, Steward of Elements");
+        var reader = new GameStateReader(f.game(), f.observer());
+        var state = reader.snapshot();
+        var creature = (Map<?, ?>) namedCard(state, "Lhurgoyf").get("copiable");
+        assertNull(creature.get("power"));
+        assertEquals(creature.get("power_expression"), "*");
+        assertEquals(creature.get("toughness_expression"), "1+*");
+        assertEquals(creature.get("toughness_numeric_base"), lhurgoyf.getBaseToughness());
+        assertFalse(creature.containsKey("loyalty_expression"));
+        var walker = (Map<?, ?>) namedCard(state, "Nissa, Steward of Elements").get("copiable");
+        assertNull(walker.get("loyalty"));
+        assertEquals(walker.get("loyalty_expression"), "X");
+        assertFalse(walker.containsKey("power_expression"));
+
+        assertTrue(lhurgoyf.turnFaceDown(true));
+        var hidden = rows(reader.snapshot(), "cards").stream()
+                .filter(row -> Boolean.TRUE.equals(row.get("face_down"))).findFirst().orElseThrow();
+        var faceDown = (Map<?, ?>) hidden.get("copiable");
+        assertEquals(faceDown.get("power"), 2);
+        assertFalse(faceDown.containsKey("power_expression"));
+        assertFalse(faceDown.containsKey("toughness_expression"));
+    }
+
+    @Test
     public void planeswalkerCurrentLoyaltyIsDistinctFromCopiableLoyaltyAndActivationCount() {
         Fixture fixture = fixture();
         Card jace = add(fixture, fixture.observer(), ZoneType.Battlefield, "Jace Beleren");

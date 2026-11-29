@@ -281,12 +281,23 @@ public final class GameStateReader {
         // Forge's current CardState already incorporates copy effects and the face-down face.
         var face = card.getCurrentState();
         boolean hasPT = face.getType().isCreature() || face.hasPrintedPT();
-        // Copy effects may override a numeric printed P/T (e.g. Croaking Counterpart).
-        return data("power", hasPT && Ints.tryParse(card.getBasePowerString()) != null ? face.getBasePower() : null,
-                "toughness", hasPT && Ints.tryParse(card.getBaseToughnessString()) != null ? face.getBaseToughness() : null,
-                "loyalty", Ints.tryParse(Objects.toString(face.getBaseLoyalty(), "")),
-                "mana_value", face.getManaCost().getCMC(), "types", types(face.getType()),
+        var result = data("mana_value", face.getManaCost().getCMC(), "types", types(face.getType()),
                 "colors", colors(face.getColor()), "keywords", keywords(face.getIntrinsicKeywords()));
+        putCopiableStat(result, "power", hasPT ? card.getBasePowerString() : null, face.getBasePower());
+        putCopiableStat(result, "toughness", hasPT ? card.getBaseToughnessString() : null, face.getBaseToughness());
+        putCopiableStat(result, "loyalty", face.getBaseLoyalty(), null);
+        return result;
+    }
+
+    private static void putCopiableStat(Map<String, Object> result, String field, String printed, Integer base) {
+        Integer number = printed == null ? null : Ints.tryParse(printed);
+        // Copy effects can override a numeric P/T while retaining the original printed string.
+        if (number != null && base != null) number = base;
+        result.put(field, number);
+        if (number == null && printed != null && !printed.isEmpty()) {
+            result.put(field + "_expression", printed);
+            if (base != null) result.put(field + "_numeric_base", base);
+        }
     }
 
     private List<String> types(final CardTypeView type) {
