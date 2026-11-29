@@ -15,6 +15,7 @@ import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
 import forge.game.spellability.SpellAbility;
 import forge.game.zone.ZoneType;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.testng.annotations.BeforeClass;
@@ -152,6 +153,110 @@ public class PilotChoicesTest {
         position.game().getStack().resolveStack();
         assertEquals(position.opponent().getLife(), 18);
         assertEquals(me.getLife(), 20);
+    }
+
+    @Test
+    public void lavaDartCanBeCastFromTheGraveyard() {
+        var position = position((state, actions) -> {
+            int index = source(actions, ref(state, "Lava Dart"));
+            assertTrue(index >= 0);
+            assertEquals(actions.get(index).get("alternative_cost"), "Flashback");
+            return index;
+        });
+        var me = position.actor();
+        position.add(me, ZoneType.Graveyard, "Lava Dart");
+        position.add(me, ZoneType.Battlefield, "Mountain");
+
+        var spell = position.choose().get(0);
+        assertTrue(spell.isFlashback());
+        me.getController().playChosenSpellAbility(spell);
+        assertEquals(position.game().getStack().size(), 1);
+        assertTrue(me.getCardsIn(ZoneType.Battlefield).isEmpty());
+        position.game().getStack().resolveStack();
+        assertEquals(position.opponent().getLife(), 19);
+        assertEquals(me.getCardsIn(ZoneType.Exile).get(0).getName(), "Lava Dart");
+    }
+
+    @Test
+    public void spectacleChoicePaysItsOwnCost() {
+        var position = position((state, actions) -> {
+            var id = ref(state, "Skewer the Critics");
+            var spells = actions.stream().filter(row -> id.equals(row.get("source"))).toList();
+            assertEquals(spells.size(), 2);
+            var spectacle = spells.stream().filter(row -> "Spectacle".equals(row.get("alternative_cost")))
+                    .findFirst().orElseThrow();
+            return actions.indexOf(spectacle);
+        });
+        var me = position.actor();
+        position.add(me, ZoneType.Hand, "Skewer the Critics");
+        var mountain = position.add(me, ZoneType.Battlefield, "Mountain");
+        var forest = position.add(me, ZoneType.Battlefield, "Forest");
+        var island = position.add(me, ZoneType.Battlefield, "Island");
+        position.opponent().setLife(19, null);
+        position.opponent().setLifeLostThisTurn(1);
+
+        var spell = position.choose().get(0);
+        assertTrue(spell.isSpectacle());
+        me.getController().playChosenSpellAbility(spell);
+        assertEquals(position.game().getStack().size(), 1);
+        assertTrue(mountain.isTapped());
+        assertFalse(forest.isTapped());
+        assertFalse(island.isTapped());
+        position.game().getStack().resolveStack();
+        assertEquals(position.opponent().getLife(), 16);
+    }
+
+    @Test
+    public void burstLightningOffersKickerOnlyWhenPayable() {
+        var position = position((state, actions) -> {
+            var id = ref(state, "Burst Lightning");
+            var spells = actions.stream().filter(row -> id.equals(row.get("source"))).toList();
+            assertEquals(spells.get(0).get("optional_costs"), List.of());
+            if (spells.size() == 1) {
+                return 0;
+            }
+            assertEquals(spells.size(), 2);
+            assertEquals(spells.get(1).get("optional_costs"), List.of("Kicker1"));
+            return actions.indexOf(spells.get(1));
+        });
+        var me = position.actor();
+        position.add(me, ZoneType.Hand, "Burst Lightning");
+        position.add(me, ZoneType.Battlefield, "Mountain");
+        for (int i = 0; i < 3; i++) {
+            position.add(me, ZoneType.Battlefield, "Forest");
+        }
+        assertNull(position.choose());
+        assertTrue(me.getCardsIn(ZoneType.Battlefield).stream().noneMatch(Card::isTapped));
+
+        position.add(me, ZoneType.Battlefield, "Forest");
+        var spell = position.choose().get(0);
+        assertTrue(spell.isKicked());
+        me.getController().playChosenSpellAbility(spell);
+        assertEquals(position.game().getStack().size(), 1);
+        assertTrue(me.getCardsIn(ZoneType.Battlefield).stream().allMatch(Card::isTapped));
+        position.game().getStack().resolveStack();
+        assertEquals(position.opponent().getLife(), 16);
+    }
+
+    @Test
+    public void suppressionFieldRequiresManaForMotherOfRunes() {
+        var offered = new ArrayList<Boolean>();
+        var position = position((state, actions) -> {
+            offered.add(source(actions, ref(state, "Mother of Runes")) >= 0);
+            return 0;
+        });
+        var me = position.actor();
+        position.add(me, ZoneType.Battlefield, "Mother of Runes").setSickness(false);
+        position.add(position.opponent(), ZoneType.Battlefield, "Suppression Field");
+        position.choose();
+
+        var plains = position.add(me, ZoneType.Battlefield, "Plains");
+        var forest = position.add(me, ZoneType.Battlefield, "Forest");
+        position.choose();
+
+        assertEquals(offered, List.of(false, true));
+        assertFalse(plains.isTapped());
+        assertFalse(forest.isTapped());
     }
 
     @Test

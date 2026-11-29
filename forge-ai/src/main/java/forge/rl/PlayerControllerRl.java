@@ -1,20 +1,27 @@
 package forge.rl;
 
-import forge.ai.AvailableActions;
+import com.google.common.collect.ArrayListMultimap;
+import forge.ai.ComputerUtilAbility;
+import forge.ai.ComputerUtilMana;
 import forge.ai.PlayerControllerAi;
 import forge.game.Game;
+import forge.game.GameActionUtil;
+import forge.game.card.Card;
 import forge.game.player.Player;
+import forge.game.spellability.OptionalCost;
+import forge.game.spellability.OptionalCostValue;
 import forge.game.spellability.SpellAbility;
 import forge.game.zone.ZoneType;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /** The Gym chooses the priority action; Forge's AI supplies its targets and execution. */
 public final class PlayerControllerRl extends PlayerControllerAi {
-    private record Choice(Map<String, Object> row, SpellAbility ability) {}
+    private record Choice(Map<String, Object> row, SpellAbility ability, List<String> reducedPips) {}
 
     private final IPriorityChoices choices;
     private final GameStateReader reader;
@@ -29,32 +36,25 @@ public final class PlayerControllerRl extends PlayerControllerAi {
     public List<SpellAbility> chooseSpellAbilityToPlay() {
         var observation = reader.snapshot();
         var menu = new ArrayList<Choice>();
-        menu.add(new Choice(Map.of("kind", "pass"), null));
+        menu.add(new Choice(Map.of("kind", "pass"), null, List.of()));
 
-        var sources = player.getCardsIn(ZoneType.Hand, ZoneType.Battlefield);
-        // A timed-out UI scan marks unchecked cards playable. Allow the pilot scan to finish.
-        var actionable = AvailableActions.collectActionable(player, Integer.MAX_VALUE);
+        var sources = new LinkedHashSet<>(player.getCardsIn(ZoneType.Hand, ZoneType.Battlefield));
+        sources.addAll(player.getCardsActivatableInExternalZones(true));
+        sources.addAll(player.getGame().getCardsIn(ZoneType.Battlefield));
         for (var source : sources) {
-            var printed = source.getSpellAbilities();
-            for (var ability : source.getAllPossibleAbilities(player, true)) {
-                if (getAi().hasFailedToCast(ability)) {
-                    continue;
-                }
-                // Each pilot card has at most one nonmana play in its current zone.
-                if (!ability.isLandAbility() && !ability.isManaAbility() && !actionable.contains(source.getView())) {
-                    continue;
-                }
-                String kind = ability.isLandAbility() ? "land" : ability.isSpell() ? "spell" : "ability";
-                Map<String, Object> row = Map.of("kind", kind, "source", Objects.requireNonNull(reader.knownCardReference(source)),
-                        "slot", printed.indexOf(ability), "description", ability.toString());
-                menu.add(new Choice(row, ability));
+            String reference = reader.knownCardReference(source);
+            if (reference != null) {
+                addChoices(menu, source, reference);
             }
         }
 
         while (true) {
             int index = choices.pick(observation, menu.stream().map(Choice::row).toList());
-            var chosen = menu.get(index).ability();
+            var choice = menu.get(index);
+            var chosen = choice.ability();
             if (chosen == null) return null;
+            chosen.clearPipsToReduce();
+            chosen.getPipsToReduce().addAll(choice.reducedPips());
             if (chosen.getAllTargetChoices().isEmpty()) return List.of(chosen);
             // Rabid Bite's AI chooses the parent and sub-ability targets together.
             // Start with fresh targets and invoke the native chooser once on the root.
@@ -63,8 +63,81 @@ public final class PlayerControllerRl extends PlayerControllerAi {
                 return List.of(chosen);
             }
             clearTargets(chosen);
+            chosen.clearPipsToReduce();
             menu.remove(index);
         }
+    }
+
+    private void addChoices(List<Choice> menu, Card source, String reference) {
+        var alternatives = ArrayListMultimap.<SpellAbility, SpellAbility>create();
+        var abilities = source.getAllPossibleAbilities(player, false, alternatives);
+        var printed = source.getSpellAbilities();
+        var alternativeSlots = new LinkedHashMap<SpellAbility, Integer>();
+        for (var entry : alternatives.entries()) {
+            alternativeSlots.put(entry.getValue(), printed.indexOf(entry.getKey()));
+        }
+
+        int variant = 0;
+        for (var ability : abilities) {
+            int slot = alternativeSlots.getOrDefault(ability, printed.indexOf(ability));
+            for (var base : GameActionUtil.getAdditionalCostSpell(ability)) {
+                var optionalCosts = GameActionUtil.getOptionalCostValues(base);
+                variant = addCostVariants(menu, reference, slot, variant, base, optionalCosts, new ArrayList<>(), 0);
+            }
+        }
+    }
+
+    private int addCostVariants(List<Choice> menu, String reference, int slot, int variant,
+                                SpellAbility base, List<OptionalCostValue> options,
+                                List<OptionalCostValue> selected, int firstOption) {
+        // Forge's copies share the pip reductions with their original ability.
+        base.clearPipsToReduce();
+        var candidate = GameActionUtil.addOptionalCosts(base, selected);
+        try {
+            if (candidate.canPlay() && !getAi().hasFailedToCast(candidate) && isSelectable(candidate)) {
+                menu.add(new Choice(actionRow(candidate, reference, slot, variant),
+                        candidate, List.copyOf(candidate.getPipsToReduce())));
+            }
+        } finally {
+            base.clearPipsToReduce();
+        }
+
+        variant++;
+        for (int index = firstOption; index < options.size(); index++) {
+            selected.add(options.get(index));
+            variant = addCostVariants(menu, reference, slot, variant, base, options, selected, index + 1);
+            selected.remove(selected.size() - 1);
+        }
+        return variant;
+    }
+
+    private boolean isSelectable(SpellAbility ability) {
+        if (ability.isLandAbility()) {
+            return true;
+        }
+        var cost = ability.getPayCosts();
+        return (cost == null || ComputerUtilMana.canPayManaCost(ability, player, 0, false))
+                && ComputerUtilAbility.isFullyTargetable(ability);
+    }
+
+    private static Map<String, Object> actionRow(SpellAbility ability, String reference, int slot, int variant) {
+        String kind = ability.isLandAbility() ? "land" : ability.isSpell() ? "spell" : "ability";
+        var optionalCosts = new ArrayList<String>();
+        for (OptionalCost optional : ability.getOptionalCosts()) {
+            optionalCosts.add(optional.name());
+        }
+        var alternative = ability.getAlternativeCost();
+        var cost = ability.getPayCosts();
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("kind", kind);
+        row.put("source", reference);
+        row.put("slot", slot);
+        row.put("variant", variant);
+        row.put("description", ability.toString());
+        row.put("cost", cost == null ? "" : cost.toSimpleString());
+        row.put("alternative_cost", alternative == null ? null : alternative.name());
+        row.put("optional_costs", List.copyOf(optionalCosts));
+        return row;
     }
 
     private static void clearTargets(SpellAbility chosen) {
