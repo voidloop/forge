@@ -314,6 +314,18 @@ public class GameStateReaderTest {
     }
 
     @Test
+    public void mustBlockEachCombatRemainsVisibleAfterAttackersAreDeclared() {
+        Fixture f = fixture();
+        Card attacker = add(f, f.observer(), ZoneType.Battlefield, "Grizzly Bears");
+        add(f, f.opponent(), ZoneType.Battlefield, "Razorgrass Screen");
+        var combat = new Combat(f.observer());
+        f.game().getPhaseHandler().setCombat(combat);
+        combat.addAttacker(attacker, f.opponent());
+        var state = new GameStateReader(f.game(), f.opponent()).snapshot();
+        assertTrue(((List<?>) namedCard(state, "Razorgrass Screen").get("status")).contains("must_block"));
+    }
+
+    @Test
     public void stackDistinguishesTwoActivatedAbilitiesOfBrightling() {
         Fixture fixture = fixture();
         Card source = add(fixture, fixture.observer(), ZoneType.Battlefield, "Brightling");

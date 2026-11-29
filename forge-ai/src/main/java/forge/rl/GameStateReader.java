@@ -402,8 +402,8 @@ public final class GameStateReader {
             if (!CombatUtil.canBlock(card)) result.add("cannot_block");
             if (card.isGoaded() || !StaticAbilityMustAttack.entitiesMustAttack(card).isEmpty()) result.add("must_attack");
             var combat = game.getCombat();
-            boolean mustBlock = combat == null ? !card.getMustBlockCards().isEmpty() || StaticAbilityMustBlock.blocksEachCombatIfAble(card)
-                    : CombatUtil.mustBlockAnAttacker(card, combat, null);
+            boolean mustBlock = StaticAbilityMustBlock.blocksEachCombatIfAble(card)
+                    || (combat == null ? !card.getMustBlockCards().isEmpty() : CombatUtil.mustBlockAnAttacker(card, combat, null));
             if (mustBlock) result.add("must_block");
         }
         if (card.isToken()) result.add("token");
