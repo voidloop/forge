@@ -18,6 +18,7 @@ import forge.game.Match;
 import forge.game.ability.AbilityUtils;
 import forge.game.card.Card;
 import forge.game.card.CardFactory;
+import forge.game.card.CounterEnumType;
 import forge.game.combat.Combat;
 import forge.game.phase.PhaseType;
 import forge.game.player.Player;
@@ -192,6 +193,39 @@ public class GameStateReaderTest {
     }
 
     @Test
+    public void choicesUsePublicViewAndLinksReferOnlyToVisibleObjects() {
+        Fixture fixture = fixture();
+        Card source = add(fixture, fixture.opponent(), ZoneType.Battlefield, "Grizzly Bears");
+        Card publicCard = add(fixture, fixture.opponent(), ZoneType.Graveyard, "Forest");
+        Card hidden = add(fixture, fixture.opponent(), ZoneType.Hand, "Shock");
+        source.setChosenNumber(42, true);
+        source.setChosenCards(List.of(publicCard, hidden));
+        var reader = new GameStateReader(fixture.game(), fixture.observer());
+        var state = reader.snapshot();
+        var bears = namedCard(state, "Grizzly Bears");
+        assertEquals(bears.get("choices"), List.of());
+        assertEquals(rows(state, "card_links"), List.of(Map.of("kind", "chosen_card", "source", bears.get("id"),
+                "target", namedCard(state, "Forest").get("id"))));
+        source.setChosenNumber(42);
+        assertEquals(namedCard(reader.snapshot(), "Grizzly Bears").get("choices"), List.of("chosen number: 42"));
+    }
+
+    @Test
+    public void planeswalkerCurrentLoyaltyIsDistinctFromCopiableLoyaltyAndActivationCount() {
+        Fixture fixture = fixture();
+        Card jace = add(fixture, fixture.observer(), ZoneType.Battlefield, "Jace Beleren");
+        jace.setCounters(CounterEnumType.LOYALTY, 5);
+        jace.addPlaneswalkerAbilityActivated();
+        fixture.opponent().setCounters(CounterEnumType.POISON, 3);
+        var state = new GameStateReader(fixture.game(), fixture.opponent()).snapshot();
+        var card = namedCard(state, "Jace Beleren");
+        assertEquals(((Map<?, ?>) card.get("copiable")).get("loyalty"), 3);
+        assertEquals(((Map<?, ?>) card.get("counters")).get("LOYALTY"), 5);
+        assertEquals(card.get("planeswalker_ability_activations_this_turn"), 1);
+        assertEquals(((Map<?, ?>) rows(state, "players").get(1).get("counters")).get("POISON"), 3);
+    }
+
+    @Test
     public void terminalResultUsesRegisteredSeatsAndRequiresGameOver() {
         var fixture = fixture();
         assertThrows(IllegalStateException.class, () -> GameStateReader.terminalOutcome(fixture.game()));
@@ -353,5 +387,42 @@ public class GameStateReaderTest {
             return;
         }
         fail("Live native object escaped: " + value.getClass().getName());
+    }
+    @Test
+    public void observerRemembersDisclosuresWithoutTrackingSecretMoves() {
+        Fixture f = fixture();
+        Card shock = add(f, f.opponent(), ZoneType.Hand, "Shock");
+        Card forest = add(f, f.observer(), ZoneType.Library, "Forest");
+        f.observer().getRegisteredPlayer().getDeck().getMain().add(StaticData.instance().getCommonCards().getCard("Forest"));
+        var reader = new GameStateReader(f.game(), f.observer());
+        var knowledge = reader.knowledge();
+        assertTrue(rows(reader.snapshot(), "knowledge").stream().noneMatch(r -> r.get("owner").equals("p1")));
+        knowledge.revealed(List.of(shock.getView()), ZoneType.Hand, f.opponent().getView());
+        Card anotherShock = add(f, f.opponent(), ZoneType.Hand, "Shock");
+        knowledge.revealed(List.of(anotherShock.getView()), ZoneType.Hand, f.opponent().getView());
+        knowledge.scry(List.of(forest.getView()), List.of());
+        var disclosed = rows(reader.snapshot(), "knowledge");
+        assertEquals(disclosed.stream().filter(r -> "Shock".equals(r.get("name")))
+                .map(r -> r.get("count")).toList(), List.of(1));
+        assertTrue(disclosed.stream().anyMatch(r -> "Forest".equals(r.get("name")) && r.get("position").equals(0)));
+
+        f.observer().shuffle(null);
+        assertTrue(rows(reader.snapshot(), "knowledge").stream().allMatch(r -> r.get("position").equals(-1)));
+        Card other = add(f, f.opponent(), ZoneType.Hand, "Mountain");
+        f.game().getAction().moveToLibrary(other, null);
+        var uncertain = rows(reader.snapshot(), "knowledge").stream()
+                .filter(r -> "Shock".equals(r.get("name"))).findFirst().orElseThrow();
+        assertEquals(uncertain.get("possible_zones"), List.of("hand", "library"));
+        assertEquals(uncertain.get("count"), 1);
+
+        knowledge.revealed(List.of(shock.getView()), ZoneType.Hand, f.opponent().getView());
+        var located = rows(reader.snapshot(), "knowledge").stream().filter(r -> "Shock".equals(r.get("name"))).toList();
+        assertEquals(located.size(), 1);
+        assertEquals(located.get(0).get("zone"), "hand");
+
+        Card secret = add(f, f.opponent(), ZoneType.Hand, "Mountain");
+        // ChangeZoneEffect turns the card face down after exile() has fired the zone event.
+        f.game().getAction().exile(secret, null, null).turnFaceDown(true);
+        assertTrue(rows(reader.snapshot(), "knowledge").stream().noneMatch(r -> "Shock".equals(r.get("name"))));
     }
 }

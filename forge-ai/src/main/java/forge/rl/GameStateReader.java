@@ -1,13 +1,21 @@
 package forge.rl;
 
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Multiset;
+import com.google.common.primitives.Ints;
+import forge.card.CardTypeView;
+import forge.card.ColorSet;
 import forge.card.MagicColor;
 import forge.game.Game;
 import forge.game.GameEntity;
 import forge.game.card.Card;
 import forge.game.card.CardView;
 import forge.game.combat.Combat;
+import forge.game.combat.CombatUtil;
+import forge.game.staticability.StaticAbilityMustAttack;
+import forge.game.staticability.StaticAbilityMustBlock;
 import forge.game.keyword.Keyword;
+import forge.game.keyword.KeywordInterface;
 import forge.game.player.Player;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
@@ -18,17 +26,19 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Detached current observations for one player in an ordinary duel.
  * Call snapshot only at a stable game boundary on the game-owning thread.
- * This reader does not evaluate choices, advance the game or maintain memory.
+ * Current objects and information disclosed earlier are reported separately.
  * IDs belong to one snapshot; they do not track hidden cards through shuffles.
- * Complete history, remembered reveals and pending delayed effects are absent.
+ * The observation omits the event log and the private delayed-trigger registry.
  */
 public final class GameStateReader {
     private static final ZoneType[] ZONES = {ZoneType.Hand, ZoneType.Library,
@@ -36,6 +46,7 @@ public final class GameStateReader {
             ZoneType.Command, ZoneType.Stack, ZoneType.Sideboard};
     private final Game game;
     private final Player observer;
+    private final ObservedKnowledge knowledge;
     private final Map<Player, String> playerIds = new IdentityHashMap<>();
     private final Map<Card, String> cardIds = new IdentityHashMap<>();
     private final Map<Card, String> knownCardIds = new IdentityHashMap<>();
@@ -44,6 +55,11 @@ public final class GameStateReader {
     public GameStateReader(final Game game, final Player observer) {
         this.game = Objects.requireNonNull(game, "game");
         this.observer = Objects.requireNonNull(observer, "observer");
+        knowledge = new ObservedKnowledge(game, observer);
+    }
+
+    ObservedKnowledge knowledge() {
+        return knowledge;
     }
 
     public Map<String, Object> snapshot() {
@@ -70,12 +86,13 @@ public final class GameStateReader {
         for (Player player : game.getRegisteredPlayers()) {
             players.add(readPlayer(player));
         }
-        return data("version", 1, "scope", "current_observation", "id_scope", "snapshot",
+        return data("version", 2, "scope", "current_observation", "id_scope", "snapshot",
                 "observer", playerIds.get(observer), "game", readGame(), "players", players,
-                "zones", zones, "cards", cards, "stack", readStack(), "combat", readCombat(),
-                "history", readHistory(), "effects", data("representation", "current_characteristics"),
-                "coverage", data("remembered_cards", false, "complete_history", false,
-                        "pending_delayed_effects", false, "effect_durations", false));
+                "zones", zones, "cards", cards, "card_links", readCardLinks(visibleCards), "stack", readStack(), "combat", readCombat(),
+                "knowledge", knowledge.rows(visibleCards, playerIds),
+                "history", readHistory(), "effects", readEffects(visibleCards),
+                "coverage", data("remembered_cards", true, "complete_history", false,
+                        "pending_delayed_effects", false, "complete_effect_durations", false));
     }
 
     /** Read once the native game loop returns, using the original registration order for seats. */
@@ -126,6 +143,7 @@ public final class GameStateReader {
         return data("turn", turn == 0 ? null : turn,
                 "phase", phase == null ? null : phase.name(),
                 "active_player", playerIds.get(phaseHandler.getPlayerTurn()),
+                "starting_player", playerIds.get(game.getStartingPlayer()),
                 "priority_player", playerIds.get(phaseHandler.getPriorityPlayer()),
                 "day_night", readDayNight(), "outcome", readOutcome());
     }
@@ -154,6 +172,12 @@ public final class GameStateReader {
         }
         return data("id", playerIds.get(player), "seat", game.getRegisteredPlayers().indexOf(player),
                 "life", player.getLife(), "counters", counters(player), "mana_pool", mana,
+                "extra_turns", game.getPhaseHandler().getExtraTurnForPlayer(player),
+                "commander_casts", player.getCommanders().stream().mapToInt(player::getCommanderCast).sum(),
+                "starting_life", player.getStartingLife(), "mulligans", player.getStats().getMulliganCount(),
+                "monarch", player.isMonarch(), "initiative", player.hasInitiative(),
+                "city_blessing", player.hasBlessing(), "speed", player.getSpeed(),
+                "ring_tempts", player.getNumRingTemptedYou(), "completed_dungeons", player.getCompletedDungeons().size(),
                 "max_hand_size", player.isUnlimitedHandSize() ? null : player.getMaxHandSize(),
                 "unlimited_hand_size", player.isUnlimitedHandSize(),
                 "lands_played_this_turn", player.getLandsPlayedThisTurn(),
@@ -202,24 +226,9 @@ public final class GameStateReader {
         if (knownFace != null) {
             name = (String) knownFace.get("name");
         }
-        List<String> types = new ArrayList<>();
-        card.getType().getSupertypes().forEach(type -> types.add(type.toString()));
-        card.getType().getCoreTypes().forEach(type -> types.add(type.toString()));
-        card.getType().getSubtypes().forEach(types::add);
-        List<String> colors = new ArrayList<>();
-        for (MagicColor.Color color : MagicColor.Color.values()) {
-            if (color.getColorMask() != MagicColor.COLORLESS && card.getColor().hasAnyColor(color.getColorMask())) {
-                colors.add(color.name().toLowerCase(Locale.ROOT));
-            }
-        }
-        List<String> keywords = new ArrayList<>();
-        for (var keyword : card.getUnhiddenKeywords()) {
-            if (keyword.getKeyword() != Keyword.UNDEFINED) {
-                keywords.add(keyword.getOriginal());
-            }
-        }
         ZoneType zone = card.getZone().getZoneType();
         boolean onBattlefield = zone == ZoneType.Battlefield;
+        boolean hasCharacteristics = !card.isFaceDown() || onBattlefield || zone == ZoneType.Stack;
         Player controller = onBattlefield || zone == ZoneType.Stack ? card.getController() : null;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", cardIds.get(card));
@@ -230,18 +239,33 @@ public final class GameStateReader {
         result.put("face_down", card.isFaceDown());
         result.put("identity_known", known);
         result.put("known_face", knownFace);
-        result.put("types", types);
-        result.put("colors", colors);
+        result.put("types", hasCharacteristics ? types(card.getType()) : List.of());
+        result.put("colors", hasCharacteristics ? colors(card.getColor()) : List.of());
         result.put("mana_cost", known && !current.getManaCost().isNoCost() ? current.getManaCost().toString() : null);
-        result.put("mana_value", card.getCMC());
-        result.put("power", card.isCreature() ? card.getNetPower() : null);
-        result.put("toughness", card.isCreature() ? card.getNetToughness() : null);
+        result.put("mana_value", hasCharacteristics ? card.getCMC() : null);
+        result.put("copiable", hasCharacteristics ? readCopiable(card) : null);
+        result.put("power", hasCharacteristics && card.isCreature() ? card.getNetPower() : null);
+        result.put("toughness", hasCharacteristics && card.isCreature() ? card.getNetToughness() : null);
         result.put("tapped", onBattlefield ? card.isTapped() : null);
         result.put("phased_out", onBattlefield ? card.isPhasedOut() : null);
         result.put("damage", onBattlefield ? card.getDamage() : null);
         result.put("counters", counters(card));
         result.put("summoning_sick", onBattlefield ? card.isSick() : null);
-        result.put("keywords", keywords);
+        result.put("ability_activations_this_turn", card.getAbilityActivatedThisTurn().values().stream()
+                .mapToInt(Multiset::size).sum());
+        result.put("planeswalker_ability_activations_this_turn", card.getPlaneswalkerAbilityActivated());
+        result.put("regeneration_shields", card.getShieldCount());
+        if (card.isCommander()) {
+            var seats = game.getRegisteredPlayers();
+            var opponent = seats.get(0) == observer ? seats.get(1) : seats.get(0);
+            result.put("commander_casts", card.getOwner().getCommanderCast(card));
+            result.put("commander_damage_to_observer", observer.getCommanderDamage(card));
+            result.put("commander_damage_to_opponent", opponent.getCommanderDamage(card));
+        }
+        result.put("class_level", card.isClassCard() ? card.getClassLevel() : null);
+        result.put("status", readStatus(card));
+        result.put("choices", known ? readChoices(card) : List.of());
+        result.put("keywords", hasCharacteristics ? keywords(card.getUnhiddenKeywords()) : List.of());
         result.put("rules_text", known ? current.getAbilityText() : null);
 
         Object oracleText = null;
@@ -250,6 +274,150 @@ public final class GameStateReader {
         }
         result.put("oracle_text", oracleText);
         result.put("attached_to", entityReference(card.getEntityAttachedTo()));
+        return result;
+    }
+
+    private Map<String, Object> readCopiable(final Card card) {
+        // Forge's current CardState already incorporates copy effects and the face-down face.
+        var face = card.getCurrentState();
+        boolean hasPT = face.getType().isCreature() || face.hasPrintedPT();
+        // Copy effects may override a numeric printed P/T (e.g. Croaking Counterpart).
+        return data("power", hasPT && Ints.tryParse(card.getBasePowerString()) != null ? face.getBasePower() : null,
+                "toughness", hasPT && Ints.tryParse(card.getBaseToughnessString()) != null ? face.getBaseToughness() : null,
+                "loyalty", Ints.tryParse(Objects.toString(face.getBaseLoyalty(), "")),
+                "mana_value", face.getManaCost().getCMC(), "types", types(face.getType()),
+                "colors", colors(face.getColor()), "keywords", keywords(face.getIntrinsicKeywords()));
+    }
+
+    private List<String> types(final CardTypeView type) {
+        List<String> result = new ArrayList<>();
+        type.getSupertypes().forEach(t -> result.add(t.toString()));
+        type.getCoreTypes().forEach(t -> result.add(t.toString()));
+        result.addAll(type.getSubtypes());
+        return result;
+    }
+
+    private List<String> colors(final ColorSet colors) {
+        List<String> result = new ArrayList<>();
+        for (MagicColor.Color color : MagicColor.Color.values()) {
+            if (color.getColorMask() != MagicColor.COLORLESS && colors.hasAnyColor(color.getColorMask())) {
+                result.add(color.name().toLowerCase(Locale.ROOT));
+            }
+        }
+        return result;
+    }
+
+    private List<String> keywords(final Iterable<KeywordInterface> keywords) {
+        List<String> result = new ArrayList<>();
+        for (var keyword : keywords) {
+            if (keyword.getKeyword() != Keyword.UNDEFINED) result.add(keyword.getOriginal());
+        }
+        return result;
+    }
+
+    private List<String> readChoices(final Card card) {
+        // The view omits choices kept secret by Forge, e.g. a secretly chosen number.
+        CardView view = card.getView();
+        List<String> choices = new ArrayList<>();
+        if (!view.getChosenType().isEmpty()) choices.add("chosen type: " + view.getChosenType());
+        if (!view.getChosenType2().isEmpty()) choices.add("chosen type: " + view.getChosenType2());
+        if (!view.getChosenNumber().isEmpty()) choices.add("chosen number: " + view.getChosenNumber());
+        if (!view.getChosenMode().isEmpty()) choices.add("chosen mode: " + view.getChosenMode());
+        if (view.getChosenColors() != null) {
+            for (String color : view.getChosenColors()) choices.add("chosen color: " + color);
+        }
+        if (view.getNamedCard() != null && !card.isFaceDown()) {
+            for (String name : view.getNamedCard()) choices.add("named card: " + name);
+        }
+        if (view.getCurrentRoom() != null && !view.getCurrentRoom().isEmpty()) {
+            choices.add("dungeon room: " + view.getCurrentRoom());
+        }
+        if (card.isInPlay() && card.isRoom()) {
+            for (var door : card.getLockedRooms()) choices.add("locked door: " + door.name());
+        }
+        var cast = card.getCastSA();
+        if (cast != null) {
+            for (var cost : cast.getOptionalCosts()) choices.add("cost paid: " + cost.name());
+        }
+        return choices;
+    }
+
+    private List<Map<String, Object>> readCardLinks(final List<Card> cards) {
+        Set<Map<String, Object>> links = new LinkedHashSet<>();
+        for (Card card : cards) {
+            addLink(links, "paired_with", card, card.getPairedWith());
+            addLink(links, "exiled_with", card, card.getExiledWith());
+            for (Card exiled : Iterables.concat(card.getExiledCards(), card.getUntilLeavesBattlefield(),
+                    card.getImprintedCards(), card.getEncodedCards())) {
+                addLink(links, "exiled_with", exiled, card);
+            }
+            addLink(links, "merged_with", card, card.getMergedToCard());
+            addLink(links, "merged_with", card, card.getMeldedWith());
+            for (Card part : card.getMergedCards()) addLink(links, "merged_with", card, part);
+            for (Card crew : card.getCrewedByThisTurn()) addLink(links, "crewed_by", card, crew);
+            if (card.getSaddledByThisTurn() != null) {
+                for (Card saddler : card.getSaddledByThisTurn()) addLink(links, "saddled_by", card, saddler);
+            }
+            if (card.isGoaded()) {
+                for (Player goader : card.getGoaded()) addLink(links, "goaded_by", card, goader);
+            }
+            if (knownCardIds.containsKey(card)) {
+                addLink(links, "chosen_player", card, card.getChosenPlayer());
+                for (Card chosen : card.getChosenCards()) addLink(links, "chosen_card", card, chosen);
+            }
+        }
+        var creatures = cards.stream().filter(c -> c.isInPlay() && c.isCreature() && !c.isPhasedOut()).toList();
+        var combat = game.getCombat();
+        boolean attacking = combat != null && !combat.getAttackers().isEmpty();
+        for (Card attacker : attacking ? combat.getAttackers() : creatures) {
+            for (Card blocker : creatures) {
+                if (attacker.getController() == blocker.getController()) continue;
+                // Before attacks, M9 used Forge's next-turn blocker check for potential matchups.
+                boolean legal = attacking ? CombatUtil.canBlock(attacker, blocker, combat)
+                        : CombatUtil.canBlock(attacker, blocker, true);
+                if (legal) addLink(links, "can_block", blocker, attacker);
+            }
+        }
+        return List.copyOf(links);
+    }
+
+    private void addLink(final Set<Map<String, Object>> links, final String kind,
+                         final Card source, final GameEntity target) {
+        String to = entityReference(target);
+        String from = cardIds.get(source);
+        if (from != null && to != null && source != target) {
+            links.add(data("kind", kind, "source", from, "target", to));
+        }
+    }
+
+    private List<String> readStatus(final Card card) {
+        List<String> result = new ArrayList<>();
+        switch (card.getCurrentStateName()) {
+            case Flipped -> result.add("flipped");
+            case Backside -> result.add(card.isModal() ? "modal" : "transformed");
+            case Meld -> result.add("melded");
+        }
+        if (card.isInPlay() && card.isCreature() && !card.isPhasedOut()) {
+            if (!CombatUtil.canAttack(card)) result.add("cannot_attack");
+            if (!CombatUtil.canBlock(card)) result.add("cannot_block");
+            if (card.isGoaded() || !StaticAbilityMustAttack.entitiesMustAttack(card).isEmpty()) result.add("must_attack");
+            var combat = game.getCombat();
+            boolean mustBlock = combat == null ? !card.getMustBlockCards().isEmpty() || StaticAbilityMustBlock.blocksEachCombatIfAble(card)
+                    : CombatUtil.mustBlockAnAttacker(card, combat, null);
+            if (mustBlock) result.add("must_block");
+        }
+        if (card.isToken()) result.add("token");
+        if (card.isCommander()) result.add("commander");
+        if (card.isMonstrous()) result.add("monstrous");
+        if (card.isRenowned()) result.add("renowned");
+        if (card.isSuspected()) result.add("suspected");
+        if (card.isGoaded()) result.add("goaded");
+        if (card.isRingBearer()) result.add("ring_bearer");
+        if (card.isSolved()) result.add("solved");
+        if (card.isSaddled()) result.add("saddled");
+        if (card.getTimesCrewedThisTurn() > 0) result.add("crewed");
+        if (card.isManifested()) result.add("manifested");
+        if (card.isCloaked()) result.add("cloaked");
         return result;
     }
 
@@ -279,7 +447,7 @@ public final class GameStateReader {
                     Objects.requireNonNullElse(ability.getOriginalAbility(), ability)) : -1;
             result.add(data("id", stackIds.get(item), "position", position++,
                     "source", cardIds.get(source), "controller", playerIds.get(item.getActivatingPlayer()),
-                    "kind", stackKind(item), "slot", slot, "display_text", item.getView().getText(),
+                    "kind", stackKind(item), "slot", slot, "x_paid", ability.getXManaCostPaid(), "display_text", item.getView().getText(),
                     "description", knownSource ? ability.getDescription() : null,
                     "targets", targets));
         }
@@ -295,14 +463,20 @@ public final class GameStateReader {
 
     private void addTargets(final TargetChoices choices, final List<Map<String, Object>> result) {
         for (var target : choices) {
+            Map<String, Object> entry;
             if (target instanceof Card card) {
-                result.add(data("kind", "card", "reference", cardIds.get(card)));
+                entry = data("kind", "card", "reference", cardIds.get(card));
             } else if (target instanceof Player player) {
-                result.add(data("kind", "player", "reference", playerIds.get(player)));
+                entry = data("kind", "player", "reference", playerIds.get(player));
             } else if (target instanceof SpellAbility spell) {
-                SpellAbilityStackInstance item = game.getStack().getInstanceMatchingSpellAbilityID(spell);
-                result.add(data("kind", "stack", "reference", stackIds.get(item)));
+                var item = game.getStack().getInstanceMatchingSpellAbilityID(spell);
+                entry = data("kind", "stack", "reference", stackIds.get(item));
+            } else {
+                continue;
             }
+            var divided = choices.getDividedValue(target);
+            if (divided != null) entry.put("divided_amount", divided);
+            result.add(entry);
         }
     }
 
@@ -324,14 +498,84 @@ public final class GameStateReader {
         return result;
     }
 
+    private List<Map<String, Object>> readEffects(List<Card> visibleCards) {
+        List<Map<String, Object>> effects = new ArrayList<>();
+        for (Card card : visibleCards) {
+            if (!card.isInZone(ZoneType.Command) || !card.isImmutable() || !knownCardIds.containsKey(card)) continue;
+            var origin = card.getEffectSourceAbility();
+            var source = card.getEffectSource();
+            var remembered = new LinkedHashSet<String>();
+            for (Object target : card.getRemembered()) {
+                if (target instanceof GameEntity entity && entityReference(entity) != null) {
+                    remembered.add(entityReference(entity));
+                }
+            }
+            effects.add(data("kind", "command", "card", cardIds.get(card), "source", knownCardIds.get(source),
+                    "controller", playerIds.get(card.getController()), "remembered", List.copyOf(remembered),
+                    "duration", origin != null && (source == null || knownCardIds.containsKey(source))
+                            ? origin.getParam("Duration") : null,
+                    "text", card.getView().getCurrentState().getAbilityText()));
+        }
+        for (var item : game.getStack()) {
+            if (item.getSubInstance() == null) continue;
+            int order = 0;
+            for (var part = item; part != null; part = part.getSubInstance()) {
+                var targets = new ArrayList<Map<String, Object>>();
+                addTargets(part.getTargetChoices(), targets);
+                effects.add(data("kind", "stack_part", "parent", stackIds.get(item), "order", order++,
+                        "controller", playerIds.get(item.getActivatingPlayer()), "targets", targets,
+                        "text", part.getView().getText()));
+            }
+        }
+        for (Player player : game.getRegisteredPlayers()) {
+            for (var mana : player.getManaPool()) {
+                var part = mana.getManaAbility();
+                if (part == null || !(mana.isRestricted() || mana.isPersistentMana() || mana.isCombatMana())) continue;
+                effects.add(data("kind", "mana", "source", knownCardIds.get(mana.getSourceCard()),
+                        "controller", playerIds.get(player), "color", MagicColor.toLongString(mana.getColor()),
+                        "text", String.join(" ", Objects.toString(part.getManaRestrictions(), ""),
+                                Objects.toString(part.getExtraManaRestriction(), ""),
+                                mana.isPersistentMana() ? "persistent" : "", mana.isCombatMana() ? "combat" : "").trim()));
+            }
+        }
+        return effects;
+    }
+
     private Map<String, Object> readHistory() {
         List<Map<String, Object>> players = new ArrayList<>();
         for (Player player : game.getRegisteredPlayers()) {
-            players.add(data("player", playerIds.get(player), "cards_drawn", player.getNumDrawnThisTurn(),
-                    "life_gained", player.getLifeGainedThisTurn(), "life_lost", player.getLifeLostThisTurn(),
-                    "lands_played", player.getLandsPlayedThisTurn(), "spells_cast", player.getSpellsCastThisTurn()));
+            var entered = player.getZone(ZoneType.Battlefield).getCardsAddedThisTurn(null);
+            var died = player.getZone(ZoneType.Graveyard).getCardsAddedThisTurn(ZoneType.Battlefield);
+            players.add(data("player", playerIds.get(player),
+                    "attacked_creatures", player.getCreaturesAttackedThisTurn().size(),
+                    "attacked_players", Iterables.size(player.getAttackedPlayersMyTurn()),
+                    "attacked_players_last_turn", player.getAttackedPlayersMyLastTurn().size(),
+                    "cards_discarded", player.getDiscardedThisTurn().size(),
+                    "cards_drawn", player.getNumDrawnThisTurn(), "cards_drawn_last_turn", player.getNumDrawnLastTurn(),
+                    "combat_damage_dealt_to_players", damageToPlayers(player, true),
+                    "counters_added", game.getCounterAddedThisTurn(null, "You", "Card", null, player, null),
+                    "creatures_died", died.stream().filter(Card::isCreature).count(),
+                    "crimes_committed", player.getCommittedCrimeThisTurn(), "damage_dealt_to_players", damageToPlayers(player, null),
+                    "descended", player.getDescended(), "explored", player.getNumExploredThisTurn(),
+                    "foretold", player.getNumForetoldThisTurn(), "investigated", player.getInvestigateNumThisTurn(),
+                    "lands_entered", entered.stream().filter(Card::isLand).count(),
+                    "lands_played", player.getLandsPlayedThisTurn(), "lands_played_last_turn", player.getLandsPlayedMyLastTurn(),
+                    "life_gained", player.getLifeGainedThisTurn(), "life_gained_times", player.getLifeGainedTimesThisTurn(),
+                    "life_lost", player.getLifeLostThisTurn(), "life_lost_last_turn", player.getLifeLostLastTurn(),
+                    "mana_spent_on_spells", player.getExpentThisTurn(), "permanents_entered", entered.size(),
+                    "permanents_left_battlefield", game.getLeftBattlefieldThisTurn().stream()
+                            .filter(card -> card.getController() == player).count(),
+                    "permanents_sacrificed", player.getSacrificedThisTurn().size(),
+                    "spells_cast", player.getSpellsCastThisTurn(), "spells_cast_last_turn", player.getSpellsCastLastTurn(),
+                    "spells_cast_this_game", player.getSpellsCastThisGame(), "surveilled", player.getSurveilThisTurn(),
+                    "tokens_created", player.getNumTokenCreatedThisTurn(), "ventured", player.getVenturedThisTurn()));
         }
         return data("scope", "native_turn_counters", "players", players);
+    }
+
+    private int damageToPlayers(final Player player, final Boolean combat) {
+        return game.getDamageDoneThisTurn(combat, false, "Card.YouCtrl", "Player", null, player, null)
+                .stream().mapToInt(Integer::intValue).sum();
     }
 
     private String entityReference(final GameEntity entity) {

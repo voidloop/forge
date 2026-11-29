@@ -8,12 +8,17 @@ import forge.card.mana.ManaCost;
 import forge.game.Game;
 import forge.game.GameActionUtil;
 import forge.game.card.Card;
+import forge.game.card.CardCollection;
+import forge.game.card.CardCollectionView;
+import forge.game.card.CardView;
 import forge.game.cost.CostPartMana;
 import forge.game.player.Player;
+import forge.game.player.PlayerView;
 import forge.game.spellability.OptionalCost;
 import forge.game.spellability.OptionalCostValue;
 import forge.game.spellability.SpellAbility;
 import forge.game.zone.ZoneType;
+import org.apache.commons.lang3.tuple.ImmutablePair;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -34,6 +39,25 @@ public final class PlayerControllerRl extends PlayerControllerAi {
         this.choices = choices;
         this.observer = observer;
         reader = new GameStateReader(game, player);
+    }
+
+    @Override
+    public void reveal(CardCollectionView cards, ZoneType zone, Player owner, String prefix, boolean suffix) {
+        super.reveal(cards, zone, owner, prefix, suffix);
+        reader.knowledge().revealed(CardView.getCollection(cards), zone, owner.getView());
+    }
+
+    @Override
+    public void reveal(List<CardView> cards, ZoneType zone, PlayerView owner, String prefix, boolean suffix) {
+        super.reveal(cards, zone, owner, prefix, suffix);
+        reader.knowledge().revealed(cards, zone, owner);
+    }
+
+    @Override
+    public ImmutablePair<CardCollection, CardCollection> arrangeForScry(CardCollection cards) {
+        var result = super.arrangeForScry(cards);
+        reader.knowledge().scry(CardView.getCollection(result.getLeft()), CardView.getCollection(result.getRight()));
+        return result;
     }
 
     @Override
