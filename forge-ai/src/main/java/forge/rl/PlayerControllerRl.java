@@ -26,17 +26,25 @@ public final class PlayerControllerRl extends PlayerControllerAi {
     private record Choice(Map<String, Object> row, SpellAbility ability, List<String> reducedPips) {}
 
     private final IPriorityChoices choices;
+    private final IPriorityObserver observer;
     private final GameStateReader reader;
 
-    PlayerControllerRl(Game game, Player player, LobbyPlayerRl lobby, IPriorityChoices choices) {
+    PlayerControllerRl(Game game, Player player, LobbyPlayerRl lobby, IPriorityChoices choices, IPriorityObserver observer) {
         super(game, player, lobby);
         this.choices = choices;
+        this.observer = observer;
         reader = new GameStateReader(game, player);
     }
 
     @Override
     public List<SpellAbility> chooseSpellAbilityToPlay() {
         var observation = reader.snapshot();
+        if (observer != null) {
+            var selected = super.chooseSpellAbilityToPlay();
+            observer.observe(observation, selected == null ? List.of() : selected.stream().map(this::describePlay).toList());
+            return selected;
+        }
+
         var menu = new ArrayList<Choice>();
         menu.add(new Choice(Map.of("kind", "pass"), null, List.of()));
 
@@ -70,6 +78,17 @@ public final class PlayerControllerRl extends PlayerControllerAi {
         }
     }
 
+    private Map<String, Object> describePlay(SpellAbility play) {
+        var source = play.getHostCard();
+        String reference = reader.knownCardReference(source);
+        if (reference == null) return Map.of();
+        var row = actionRow(play, reference);
+        // Forge creates new abilities for some cost variants. Only the printed slots are identifiable here.
+        int slot = source.getSpellAbilities().indexOf(play);
+        if (slot >= 0) row.put("slot", slot);
+        return row;
+    }
+
     private void addChoices(List<Choice> menu, Card source, String reference) {
         var alternatives = ArrayListMultimap.<SpellAbility, SpellAbility>create();
         var abilities = source.getAllPossibleAbilities(player, false, alternatives);
@@ -97,8 +116,10 @@ public final class PlayerControllerRl extends PlayerControllerAi {
         var candidate = GameActionUtil.addOptionalCosts(base, selected);
         try {
             if (candidate.canPlay() && !getAi().hasFailedToCast(candidate) && isSelectable(candidate)) {
-                menu.add(new Choice(actionRow(candidate, reference, slot, variant),
-                        candidate, List.copyOf(candidate.getPipsToReduce())));
+                var row = actionRow(candidate, reference);
+                row.put("slot", slot);
+                row.put("variant", variant);
+                menu.add(new Choice(row, candidate, List.copyOf(candidate.getPipsToReduce())));
             }
         } finally {
             base.clearPipsToReduce();
@@ -122,7 +143,7 @@ public final class PlayerControllerRl extends PlayerControllerAi {
                 && ComputerUtilAbility.isFullyTargetable(ability);
     }
 
-    private static Map<String, Object> actionRow(SpellAbility ability, String reference, int slot, int variant) {
+    private static Map<String, Object> actionRow(SpellAbility ability, String reference) {
         String kind = ability.isLandAbility() ? "land" : ability.isSpell() ? "spell" : "ability";
         var optionalCosts = new ArrayList<String>();
         for (OptionalCost optional : ability.getOptionalCosts()) {
@@ -136,8 +157,6 @@ public final class PlayerControllerRl extends PlayerControllerAi {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("kind", kind);
         row.put("source", reference);
-        row.put("slot", slot);
-        row.put("variant", variant);
         row.put("description", ability.toString());
         row.put("cost", cost == null ? "" : cost.toSimpleString());
         row.put("mana_generic", mana.getGenericCost());

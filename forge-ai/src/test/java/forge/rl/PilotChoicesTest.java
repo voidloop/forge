@@ -40,7 +40,10 @@ public class PilotChoicesTest {
     public void initialize() { new GameStateReaderTest().initialize(); }
 
     private Position position(IPriorityChoices chooser) {
-        var lobby = new LobbyPlayerRl("first", chooser);
+        return position(new LobbyPlayerRl("first", chooser));
+    }
+
+    private Position position(LobbyPlayerRl lobby) {
         lobby.setAiProfile("Default");
         var players = List.of(new RegisteredPlayer(new Deck("a")).setPlayer(lobby),
                 new RegisteredPlayer(new Deck("b")).setPlayer(new LobbyPlayerAi("second", null)));
@@ -65,6 +68,32 @@ public class PilotChoicesTest {
             if (id.equals(actions.get(i).get("source"))) return i;
         }
         return -1;
+    }
+
+    @Test
+    public void observerRecordsNativePassAndLethalShock() {
+        var labels = new ArrayList<String>();
+        var position = position(LobbyPlayerRl.observing("first", (state, selected) -> {
+            if (selected.isEmpty()) {
+                labels.add("pass");
+            } else {
+                assertEquals(selected.size(), 1);
+                var action = selected.get(0);
+                assertEquals(action.get("source"), ref(state, "Shock"));
+                assertEquals(action.get("kind"), "spell");
+                labels.add("Shock");
+            }
+        }));
+        assertNull(position.choose());
+        var mountain = position.add(position.actor(), ZoneType.Battlefield, "Mountain");
+        position.add(position.actor(), ZoneType.Hand, "Shock");
+        position.opponent().setLife(2, null);
+        var spell = position.choose().get(0);
+        assertSame(spell.getTargets().getFirstTargetedPlayer(), position.opponent());
+        position.actor().getController().playChosenSpellAbility(spell);
+        assertTrue(mountain.isTapped());
+        assertSame(position.game().getStack().peekAbility(), spell);
+        assertEquals(labels, List.of("pass", "Shock"));
     }
 
     @Test
