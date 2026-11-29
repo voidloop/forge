@@ -161,6 +161,9 @@ public class PilotChoicesTest {
             int index = source(actions, ref(state, "Lava Dart"));
             assertTrue(index >= 0);
             assertEquals(actions.get(index).get("alternative_cost"), "Flashback");
+            assertEquals(actions.get(index).get("nonmana_costs"), List.of("CostSacrifice"));
+            assertEquals(actions.get(index).get("mana_generic"), 0);
+            assertEquals(actions.get(index).get("mana_shards"), List.of());
             return index;
         });
         var me = position.actor();
@@ -212,11 +215,15 @@ public class PilotChoicesTest {
             var id = ref(state, "Burst Lightning");
             var spells = actions.stream().filter(row -> id.equals(row.get("source"))).toList();
             assertEquals(spells.get(0).get("optional_costs"), List.of());
+            assertEquals(spells.get(0).get("mana_generic"), 0);
+            assertEquals(spells.get(0).get("mana_shards"), List.of("RED"));
             if (spells.size() == 1) {
                 return 0;
             }
             assertEquals(spells.size(), 2);
             assertEquals(spells.get(1).get("optional_costs"), List.of("Kicker1"));
+            assertEquals(spells.get(1).get("mana_generic"), 4);
+            assertEquals(spells.get(1).get("mana_shards"), List.of("RED"));
             return actions.indexOf(spells.get(1));
         });
         var me = position.actor();

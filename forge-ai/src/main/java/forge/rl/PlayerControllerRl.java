@@ -4,9 +4,11 @@ import com.google.common.collect.ArrayListMultimap;
 import forge.ai.ComputerUtilAbility;
 import forge.ai.ComputerUtilMana;
 import forge.ai.PlayerControllerAi;
+import forge.card.mana.ManaCost;
 import forge.game.Game;
 import forge.game.GameActionUtil;
 import forge.game.card.Card;
+import forge.game.cost.CostPartMana;
 import forge.game.player.Player;
 import forge.game.spellability.OptionalCost;
 import forge.game.spellability.OptionalCostValue;
@@ -128,6 +130,9 @@ public final class PlayerControllerRl extends PlayerControllerAi {
         }
         var alternative = ability.getAlternativeCost();
         var cost = ability.getPayCosts();
+        var mana = cost == null ? ManaCost.ZERO : cost.getTotalMana();
+        var shards = new ArrayList<String>();
+        mana.forEach(shard -> shards.add(shard.name()));
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("kind", kind);
         row.put("source", reference);
@@ -135,6 +140,11 @@ public final class PlayerControllerRl extends PlayerControllerAi {
         row.put("variant", variant);
         row.put("description", ability.toString());
         row.put("cost", cost == null ? "" : cost.toSimpleString());
+        row.put("mana_generic", mana.getGenericCost());
+        row.put("mana_shards", shards);
+        row.put("nonmana_costs", cost == null ? List.of() : cost.getCostParts().stream()
+                .filter(part -> !(part instanceof CostPartMana))
+                .map(part -> part.getClass().getSimpleName()).toList());
         row.put("alternative_cost", alternative == null ? null : alternative.name());
         row.put("optional_costs", List.copyOf(optionalCosts));
         return row;
