@@ -302,6 +302,25 @@ public class GameStateReaderTest {
     }
 
     @Test
+    public void stackShowsSporeFrogEffectAfterPayingSacrificeCost() {
+        Fixture fixture = fixture();
+        Player player = fixture.observer();
+        Card frog = add(fixture, player, ZoneType.Battlefield, "Spore Frog");
+        SpellAbility fog = frog.getSpellAbilities().stream()
+                .filter(SpellAbility::isActivatedAbility).findFirst().orElseThrow();
+        fog.setActivatingPlayer(player);
+        player.getController().playChosenSpellAbility(fog);
+
+        var state = new GameStateReader(fixture.game(), fixture.opponent()).snapshot();
+        assertEquals(namedCard(state, "Spore Frog").get("zone"), "graveyard");
+        var top = rows(state, "stack").get(0);
+        assertEquals(top.get("kind"), "activated_ability");
+        String shown = fixture.game().getStack().peek().getView().getText();
+        assertTrue(shown.toLowerCase(java.util.Locale.ROOT).contains("combat damage"), shown);
+        assertEquals(top.get("display_text"), shown);
+    }
+
+    @Test
     public void stackPreservesOrderOfPlayerAndCardTargets() {
         Fixture fixture = fixture();
         Card creature = add(fixture, fixture.opponent(), ZoneType.Battlefield, "Grizzly Bears");

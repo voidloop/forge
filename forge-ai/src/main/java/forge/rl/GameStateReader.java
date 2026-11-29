@@ -279,7 +279,7 @@ public final class GameStateReader {
                     Objects.requireNonNullElse(ability.getOriginalAbility(), ability)) : -1;
             result.add(data("id", stackIds.get(item), "position", position++,
                     "source", cardIds.get(source), "controller", playerIds.get(item.getActivatingPlayer()),
-                    "kind", stackKind(item), "slot", slot,
+                    "kind", stackKind(item), "slot", slot, "display_text", item.getView().getText(),
                     "description", knownSource ? ability.getDescription() : null,
                     "targets", targets));
         }
