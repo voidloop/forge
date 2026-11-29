@@ -118,9 +118,6 @@ public final class PlayerControllerRl extends PlayerControllerAi {
             return true;
         }
         var cost = ability.getPayCosts();
-        if (ability.getHostCard().isBasicLand() && ability.isManaAbility() && cost != null && cost.hasTapCost()) {
-            return false;
-        }
         return (cost == null || ComputerUtilMana.canPayManaCost(ability, player, 0, false))
                 && ComputerUtilAbility.isFullyTargetable(ability);
     }
