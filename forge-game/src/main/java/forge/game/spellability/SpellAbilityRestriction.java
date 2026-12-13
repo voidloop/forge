@@ -489,7 +489,16 @@ public class SpellAbilityRestriction extends SpellAbilityVariables implements IH
         // Rule 605.3c about Mana Abilities
         if (sa.isManaAbility()) {
             for (CostPaymentStack.Entry i : game.costPaymentStack) {
-                if (i.payment().getAbility().equals(sa)) {
+                final SpellAbility paying = i.payment().getAbility();
+                if (paying.equals(sa)) {
+                    return false;
+                }
+                // Reapplying continuous effects can recreate a granted ability with
+                // a new ID while another mana source is paying for it.
+                if (sa.getGrantorStatic() != null && sa.getOriginalAbility() != null
+                        && paying.getHostCard() == sa.getHostCard()
+                        && paying.getGrantorStatic() == sa.getGrantorStatic()
+                        && paying.getOriginalAbility() == sa.getOriginalAbility()) {
                     return false;
                 }
             }

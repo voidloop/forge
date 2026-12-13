@@ -1,6 +1,5 @@
 package forge.game.mana;
 
-import com.google.common.collect.Lists;
 import forge.game.event.EventValueChangeType;
 import forge.game.event.GameEventZone;
 import forge.game.player.Player;
@@ -38,18 +37,11 @@ public class ManaRefundService {
         // start with the most recent
         Collections.reverse(payingAbilities);
 
-        final List<SpellAbility> undone = Lists.newArrayList();
-        for (final SpellAbility am : payingAbilities) {
-            // What if am is owned by a different player?
-            if (am.undo()) {
-                undone.add(am);
-            }
-        }
-
         final MagicStack stack = sa.getHostCard().getGame().getStack();
         for (final SpellAbility am : payingAbilities) {
-            if (undone.contains(am)) {
-                // Recursively refund abilities that were used
+            if (am.undo()) {
+                // Return the input of a mana filter before trying to undo the source
+                // that produced it earlier in this same payment.
                 new ManaRefundService(am).refundManaPaid();
             } else {
                 // CR 733.1: a mana ability that could not be reversed keeps the mana

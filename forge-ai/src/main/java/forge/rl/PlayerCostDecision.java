@@ -33,12 +33,14 @@ import static forge.rl.Choices.row;
 /** Collect the payer's decisions. Forge's CostPayment applies each CostPart in turn. */
 final class PlayerCostDecision extends CostDecisionMakerBase {
     private final Choices choices;
+    private final Plays plays;
     private final String prompt;
     private boolean mandatory;
 
-    PlayerCostDecision(Choices choices, Player player, SpellAbility ability, boolean effect, String prompt) {
+    PlayerCostDecision(Choices choices, Plays plays, Player player, SpellAbility ability, boolean effect, String prompt) {
         super(player, effect, ability, ability.getHostCard());
         this.choices = choices;
+        this.plays = plays;
         this.prompt = prompt;
         mandatory = ability.getPayCosts() != null && ability.getPayCosts().isMandatory();
     }
@@ -46,6 +48,14 @@ final class PlayerCostDecision extends CostDecisionMakerBase {
     @Override
     public boolean paysRightAfterDecision() {
         return true;
+    }
+
+    @Override
+    protected void onCostPaid(CostPart part) {
+        // Forge also exiles or sacrifices cards when completing certain mana payments.
+        boolean movedCards = part instanceof CostPartMana && ability.isSpell()
+                && (ability.isOffering() || ability.isEmerge() || !ability.getHostCard().getDelved().isEmpty());
+        plays.irreversibleCost |= !part.isUndoable() || movedCards;
     }
 
     private String message(CostPart cost) {

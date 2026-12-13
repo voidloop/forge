@@ -11,6 +11,7 @@ import java.util.Map;
 public final class LobbyPlayerRl extends LobbyPlayer implements IGameEntitiesFactory {
     private final IPlayerChoices input;
     private GameStateReader reader;
+    private int failedPlays;
 
     public LobbyPlayerRl(String name, IPlayerChoices input) {
         super(name);
@@ -28,6 +29,17 @@ public final class LobbyPlayerRl extends LobbyPlayer implements IGameEntitiesFac
     @Override
     public PlayerController createMindSlaveController(Player master, Player slave) {
         return new PlayerControllerRl(slave, this, new Choices(slave, reader, input));
+    }
+
+    void recordFailedPlay() {
+        failedPlays++;
+    }
+
+    /** Both the regular controller and any temporary controller answer through the same Gym. */
+    public int takeFailedPlays() {
+        int count = failedPlays;
+        failedPlays = 0;
+        return count;
     }
 
     public Map<String, Object> terminalState() {

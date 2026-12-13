@@ -20,6 +20,9 @@ public abstract class CostDecisionMakerBase implements ICostVisitor<PaymentDecis
 
     public Player getPlayer() { return player; }
     public abstract boolean paysRightAfterDecision();
+    /** Called by CostPayment after this part has actually been paid, including partial payments. */
+    protected void onCostPaid(CostPart part) {}
+
     public boolean isEffect() {
         return effect;
     }

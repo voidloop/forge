@@ -60,21 +60,28 @@ final class Plays {
     PlayerCostDecision costDecision(Player payer, SpellAbility ability, boolean effect, String prompt) {
         // Optional costs can copy the announced spell. orderCosts omits this updated ability.
         casting = ability;
-        return new PlayerCostDecision(choices, payer, ability, effect, prompt);
+        return new PlayerCostDecision(choices, this, payer, ability, effect, prompt);
     }
 
     boolean payDuringResolution(Cost cost, SpellAbility ability, String prompt) {
-        // A resolving spell may already have drawn cards. Only roll back the
-        // payment, including any permanents tapped before the mana prompt.
-        var game = player.getGame();
-        var undo = game.getUndoManager();
-        boolean partialPayment = cost.getMaxWaterbend() != null || cost.getCostParts().size() > 1;
-        var mark = partialPayment ? undo.markForRollback(game) : null;
-        boolean paid = PlaySpellAbility.payCostDuringAbilityResolve(player.getController(), player, cost, ability, prompt);
-        if (!paid && partialPayment && !undo.rollbackTo(game, mark)) {
-            throw new IllegalStateException("Forge could not undo a failed effect payment");
+        var outer = casting;
+        boolean outerCost = irreversibleCost;
+        // Forge pays multipart effects directly, bypassing CostPayment. For
+        // waterbend alone, convoke() records whether anything was tapped.
+        irreversibleCost = cost.getCostParts().size() > 1;
+        try {
+            var game = player.getGame();
+            var undo = game.getUndoManager();
+            var mark = irreversibleCost || cost.getMaxWaterbend() != null ? undo.markForRollback(game) : null;
+            boolean paid = PlaySpellAbility.payCostDuringAbilityResolve(player.getController(), player, cost, ability, prompt);
+            if (!paid && irreversibleCost && !undo.rollbackTo(game, mark)) {
+                throw new IllegalStateException("Forge could not undo a failed effect payment");
+            }
+            return paid;
+        } finally {
+            casting = outer;
+            irreversibleCost = outerCost;
         }
-        return paid;
     }
 
     List<CostPart> orderCosts(List<CostPart> costs) {
@@ -99,8 +106,6 @@ final class Plays {
                     false, "preceding", order.stream().map(Choices::option).toList());
         }
         order.addAll(last);
-        irreversibleCost |= order.subList(0, order.size() - 1).stream().anyMatch(part -> !part.isUndoable() ||
-                part instanceof CostPartMana mana && (mana.getMana().hasPhyrexian() || player.hasKeyword("PayLifeInsteadOf:B")));
         return order;
     }
 
@@ -122,6 +127,7 @@ final class Plays {
             var printed = card.getSpellAbilities();
             int variant = 0;
             for (var play : plays) {
+                if (play.isActivatedAbility() && !play.checkRestrictions(player)) continue;
                 if (missingRequiredTargets(play)) continue;
                 int slot = printed.indexOf(play);
                 for (var entry : alternatives.entries()) {
@@ -152,12 +158,13 @@ final class Plays {
             // Like InputPayMana, consider only mana abilities here. Looking ahead at other
             // spells can reapply static effects in the middle of payment.
             for (var ability : card.getManaAbilities()) {
-                if (ability == payingFor || ability.getManaCostBeingPaid() != null) continue;
+                if (ability.equals(payingFor) || ability.getManaCostBeingPaid() != null) continue;
                 ability.setActivatingPlayer(player);
-                if (ability.canPlay(true)) result.add(ability);
+                // PlaySpellAbility checks static activation prohibitions separately from canPlay.
+                if (ability.canPlay(true) && ability.checkRestrictions(player)) result.add(ability);
                 for (var alt : GameActionUtil.getAlternativeCosts(ability, player, false)) {
                     alt.setActivatingPlayer(player);
-                    if (alt.canPlay(true)) result.add(alt);
+                    if (alt.canPlay(true) && alt.checkRestrictions(player)) result.add(alt);
                 }
             }
         }

@@ -84,6 +84,11 @@ final class ManaPayment {
                     }
                     case "activate_mana" -> {
                         var source = abilities.get(index - usable.size());
+                        // Keep a filter's input and output per activation. Retain the
+                        // ability ID so Forge blocks only that source during its payment.
+                        if (source.getPayCosts().hasManaCost() && !source.getPayCosts().hasTapCost()) {
+                            source = source.copy(source.getHostCard(), true);
+                        }
                         if (plays.play(source)) {
                             // Keep production separate from spending. Forge needs this list to refund a cancelled cast.
                             ability.getPayingManaAbilities().add(source);
@@ -92,7 +97,10 @@ final class ManaPayment {
                     }
                 }
             }
-            return life == 0 || player.payLife(life, ability, effect);
+            if (life == 0) return true;
+            if (!player.payLife(life, ability, effect)) return false;
+            plays.irreversibleCost = true;
+            return true;
         } finally {
             ability.setManaCostBeingPaid(null);
             player.popPaidForSA();

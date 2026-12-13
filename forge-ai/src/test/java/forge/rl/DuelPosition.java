@@ -21,6 +21,12 @@ import java.util.Map;
 
 record DuelPosition(Game game, Player actor, Player opponent) {
     static DuelPosition create(IPlayerChoices chooser) {
+        var duel = beforeFirstTurn(chooser);
+        duel.game().getPhaseHandler().devModeSet(PhaseType.MAIN2, duel.actor(), false, 6);
+        return duel;
+    }
+
+    static DuelPosition beforeFirstTurn(IPlayerChoices chooser) {
         if (StaticData.instance() == null) new GameStateReaderTest().initialize();
         var players = List.of(
                 new RegisteredPlayer(new Deck("a")).setPlayer(new LobbyPlayerRl("first", chooser)),
@@ -29,7 +35,6 @@ record DuelPosition(Game game, Player actor, Player opponent) {
         game.getRegisteredPlayers().forEach(player -> player.setLife(20, null));
         game.setAge(GameStage.Play);
         var actor = game.getRegisteredPlayers().get(0);
-        game.getPhaseHandler().devModeSet(PhaseType.MAIN2, actor, false, 6);
         return new DuelPosition(game, actor, game.getRegisteredPlayers().get(1));
     }
 

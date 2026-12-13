@@ -286,32 +286,19 @@ public class ManaPool extends ManaConversionMatrix implements Iterable<Mana> {
         if (ma == null) {
             return false;
         }
-        if (floatingMana.isEmpty()) {
-            return false;
+
+        // A single activation can produce several copies of the same Mana
+        // object. Equal units from another source cannot replace spent ones.
+        final Map<Mana, Integer> available = new IdentityHashMap<>();
+        for (Mana mana : floatingMana.values()) {
+            available.merge(mana, 1, Integer::sum);
         }
-
-        final List<Mana> removeFloating = Lists.newArrayList();
-
-        boolean manaNotAccountedFor = false;
-        // loop over mana produced by mana ability
         for (Mana mana : ma.getLastManaProduced()) {
-            Collection<Mana> poolLane = floatingMana.get(mana.getColor());
-
-            if (poolLane != null && poolLane.contains(mana)) {
-                removeFloating.add(mana);
-            } else {
-                manaNotAccountedFor = true;
-                break;
-            }
+            if (available.merge(mana, -1, Integer::sum) < 0) return false;
         }
 
-        // When is it legitimate for all the mana not to be accountable?
-        // TODO: Does this condition really indicate an bug in Forge?
-        if (manaNotAccountedFor) {
-            return false;
-        }
-
-        removeMana(removeFloating);
+        // A reversible activation can produce zero mana, even with an empty pool.
+        removeMana(ma.getLastManaProduced());
         return true;
     }
 

@@ -7,6 +7,7 @@ import forge.card.CardStateName;
 import forge.card.CardTypeView;
 import forge.card.ColorSet;
 import forge.card.MagicColor;
+import forge.card.mana.ManaAtom;
 import forge.game.Game;
 import forge.game.GameEntity;
 import forge.game.ability.AbilityKey;
@@ -229,8 +230,8 @@ public final class GameStateReader {
 
     private Map<String, Object> readPlayer(final Player player) {
         Map<String, Object> mana = new LinkedHashMap<>();
-        for (MagicColor.Color color : MagicColor.Color.values()) {
-            mana.put(color.name().toLowerCase(Locale.ROOT), player.getManaPool().getAmountOfColor(color.getColorMask()));
+        for (byte type : ManaAtom.MANATYPES) {
+            mana.put(MagicColor.toLongString(type), player.getManaPool().getAmountOfColor(type));
         }
         return data("id", playerIds.get(player), "seat", game.getRegisteredPlayers().indexOf(player),
                 "life", player.getLife(), "counters", counters(player), "mana_pool", mana,
@@ -480,7 +481,8 @@ public final class GameStateReader {
             case Meld -> result.add("melded");
         }
         if (card.isInPlay() && card.isCreature() && !card.isPhasedOut()) {
-            if (!CombatUtil.canAttack(card)) result.add("cannot_attack");
+            // Opening-hand actions can invoke the legend rule before Forge starts a phase.
+            if (game.getPhaseHandler().getPhase() != null && !CombatUtil.canAttack(card)) result.add("cannot_attack");
             if (!CombatUtil.canBlock(card)) result.add("cannot_block");
             if (card.isGoaded() || !StaticAbilityMustAttack.entitiesMustAttack(card).isEmpty()) result.add("must_attack");
             var combat = game.getCombat();

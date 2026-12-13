@@ -97,8 +97,9 @@ final class Choices {
         if ("choice".equals(row.get("kind")) && row.get("stack") instanceof SpellAbility ability) {
             result.putAll(reader.abilityContext(ability));
         }
-        if ("card".equals(row.get("kind")) && result.get("reference") == null) {
-            var card = (Card) row.get("reference");
+        // A target already detached by abilityContext may have left its original zone.
+        if ("card".equals(row.get("kind")) && row.get("reference") instanceof Card card
+                && result.get("reference") == null) {
             if (!disclosed.contains(card.getView()) || !card.getView().canFaceDownBeShownTo(player.getView())) {
                 throw new IllegalStateException("Unsupported Forge choice: card outside the visible snapshot");
             }

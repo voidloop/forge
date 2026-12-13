@@ -59,7 +59,6 @@ public final class PlayerControllerRl extends PlayerController {
     private final ManaPayment mana;
     private final CombatChoices combatChoices;
     private final TargetChoicesRl targets;
-    private int failedPlays;
 
     PlayerControllerRl(Player player, LobbyPlayerRl lobby, Choices choices) {
         super(player.getGame(), player, lobby);
@@ -126,15 +125,8 @@ public final class PlayerControllerRl extends PlayerController {
     @Override
     public boolean playChosenSpellAbility(SpellAbility play) {
         boolean played = plays.play(play);
-        if (!played) failedPlays++;
+        if (!played) ((LobbyPlayerRl) lobbyPlayer).recordFailedPlay();
         return played;
-    }
-
-    /** Training signal, including cancellation. Never included in the decision input. */
-    public int takeFailedPlays() {
-        int count = failedPlays;
-        failedPlays = 0;
-        return count;
     }
 
     @Override

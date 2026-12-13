@@ -109,9 +109,9 @@ public class CostPutCounter extends CostPartWithList {
      */
     @Override
     public final void refund(final Card source) {
-        final Integer i = this.convertAmount();
-        for (final Card c : this.getCardList()) {
-            c.subtractCounter(this.counter, i, null);
+        // Rollback clears the announced X before refunding costs. Use the amounts recorded at payment.
+        for (var payment : counterTable.cellSet()) {
+            payment.getColumnKey().subtractCounter(counter, payment.getValue().count(counter), null);
         }
     }
 

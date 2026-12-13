@@ -412,7 +412,9 @@ public class PlaySpellAbility {
             prompt = source + "\n" + promptCurrent;
         }
 
+        // A declined payment during resolution must not undo the original cast.
         sourceAbility.clearManaPaid();
+        sourceAbility.getPayingManaAbilities().clear();
         boolean paid = p.getController().payManaCost(cost.getCostMana(), sourceAbility, prompt, null, hcd.isEffect());
         if (!paid) {
             new ManaRefundService(sourceAbility).refundManaPaid();
@@ -701,7 +703,11 @@ public class PlaySpellAbility {
                 GameActionUtil.rollbackAbility(ability, fromZone, zonePosition, payment, c, waitingMark);
             }
 
-            if (!refreeze) {
+            if (refreeze) {
+                // rollbackAbility cleared the flag. Keep the outer spell's triggers
+                // waiting while the player continues paying for it.
+                game.getStack().setFrozen(true);
+            } else {
                 game.getStack().unfreezeStack();
             }
 

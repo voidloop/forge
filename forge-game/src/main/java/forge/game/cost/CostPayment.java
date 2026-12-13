@@ -160,6 +160,7 @@ public class CostPayment extends ManaConversionMatrix {
                     return false;
                 }
                 this.paidCostParts.add(part);
+                decisionMaker.onCostPaid(part);
             } finally {
                 game.costPaymentStack.pop(); // cost is resolved
             }
