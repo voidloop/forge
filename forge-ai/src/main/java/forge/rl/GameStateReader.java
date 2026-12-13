@@ -3,6 +3,7 @@ package forge.rl;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Multiset;
 import com.google.common.primitives.Ints;
+import forge.card.CardStateName;
 import forge.card.CardTypeView;
 import forge.card.ColorSet;
 import forge.card.MagicColor;
@@ -239,6 +240,14 @@ public final class GameStateReader {
         result.put("face_down", card.isFaceDown());
         result.put("identity_known", known);
         result.put("known_face", knownFace);
+        if (known && card.isDoubleFaced()) {
+            var back = card.getRules().getSplitType().getChangedStateName();
+            var visibleFace = card.isFaceDown() ? card.getFaceupCardStateName() : card.getCurrentStateName();
+            var other = card.getOriginalState(visibleFace == back ? CardStateName.Original : back);
+            if (other != null) {
+                result.put("alternate_face", data("name", other.getName(), "oracle_text", other.getOracleText()));
+            }
+        }
         result.put("types", hasCharacteristics ? types(card.getType()) : List.of());
         result.put("colors", hasCharacteristics ? colors(card.getColor()) : List.of());
         result.put("mana_cost", known && !current.getManaCost().isNoCost() ? current.getManaCost().toString() : null);

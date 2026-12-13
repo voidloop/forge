@@ -120,6 +120,29 @@ public class GameStateReaderTest {
     }
 
     @Test
+    public void alternateFaceFollowsTheVisibleSideAndRespectsHiddenIdentity() {
+        Fixture f = fixture();
+        Card pathway = add(f, f.observer(), ZoneType.Hand, "Barkchannel Pathway");
+        var reader = new GameStateReader(f.game(), f.observer());
+        var back = Map.of("name", "Tidechannel Pathway", "oracle_text", "{T}: Add {U}.");
+        assertEquals(namedCard(reader.snapshot(), "Barkchannel Pathway").get("alternate_face"), back);
+
+        pathway.getZone().remove(pathway);
+        f.observer().getZone(ZoneType.Battlefield).add(pathway);
+        assertTrue(pathway.setState(CardStateName.Backside, true));
+        assertEquals(namedCard(reader.snapshot(), "Tidechannel Pathway").get("alternate_face"),
+                Map.of("name", "Barkchannel Pathway", "oracle_text", "{T}: Add {G}."));
+
+        var hidden = add(f, f.opponent(), ZoneType.Battlefield, "Barkchannel Pathway");
+        assertTrue(hidden.turnFaceDown(true));
+        var concealed = rows(reader.snapshot(), "cards").stream()
+                .filter(row -> Boolean.TRUE.equals(row.get("face_down"))).findFirst().orElseThrow();
+        assertFalse(concealed.containsKey("alternate_face"));
+        var ownerView = new GameStateReader(f.game(), f.opponent()).snapshot();
+        assertEquals(namedCard(ownerView, "Barkchannel Pathway").get("alternate_face"), back);
+    }
+
+    @Test
     public void keywordsIncludeVisibleRulesAndExcludeForgeScriptDirectives() {
         Fixture fixture = fixture();
         add(fixture, fixture.observer(), ZoneType.Hand, "Cavern of Souls");
