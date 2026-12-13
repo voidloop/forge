@@ -102,6 +102,34 @@ public class CombatChoicesTest {
     }
 
     @Test
+    public void opponentCannotRepeatATapAbilityWhileBlockingDeathtouch() {
+        var p = create((state, actions) -> index(actions, "pass"));
+        var attacker = p.add(p.actor(), ZoneType.Battlefield, "Cecil, Dark Knight");
+        var blocker = p.add(p.opponent(), ZoneType.Battlefield, "Iron Spider, Stark Upgrade");
+        attacker.setSickness(false);
+        blocker.setSickness(false);
+        var phases = p.game().getPhaseHandler();
+        phases.devModeSet(PhaseType.COMBAT_DECLARE_BLOCKERS, p.actor(), false, 6);
+        var combat = new Combat(p.actor());
+        phases.setCombat(combat);
+        combat.addAttacker(attacker, p.opponent());
+        combat.addBlocker(attacker, blocker);
+        combat.setBlocked(attacker, true);
+        phases.setPriority(p.opponent());
+        var opponent = p.opponent().getController();
+        var choices = opponent.chooseSpellAbilityToPlay();
+        assertNotNull(choices);
+        var play = choices.get(0);
+        assertSame(play.getHostCard(), blocker);
+        opponent.playChosenSpellAbility(play);
+        p.game().getStack().resolveStack();
+        assertTrue(blocker.isTapped());
+        assertEquals(blocker.getCounters(CounterEnumType.P1P1), 1);
+        phases.setPriority(p.opponent());
+        assertNull(opponent.chooseSpellAbilityToPlay());
+    }
+
+    @Test
     public void deferringDivisionDoesNotAddRecipientsToTheBlockers() {
         var plan = new ArrayDeque<>(List.of("yes", "skip", "no"));
         var p = create((state, actions) -> index(actions, plan.remove()));

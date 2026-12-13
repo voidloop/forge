@@ -2266,7 +2266,7 @@ public class AiController {
                     continue;
                 }
                 sa.setActivatingPlayer(player);
-                if (canPlaySa(sa) == AiPlayDecision.WillPlay) {
+                if (canPlayAndPayFor(sa) == AiPlayDecision.WillPlay) {
                     return sa;
                 }
             }
