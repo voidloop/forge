@@ -48,6 +48,7 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.function.Predicate;
 
 import static forge.rl.Choices.row;
@@ -790,8 +791,10 @@ public final class PlayerControllerRl extends PlayerController {
     public ICardFace chooseSingleCardFace(SpellAbility sa, String prompt, Predicate<ICardFace> filter, String name) {
         var data = StaticData.instance();
         data.ensureAllCardsLoaded();
-        var faces = data.getCommonCards().streamAllFaces().filter(filter).sorted(Comparator.comparing(ICardFace::getName)).toList();
-        return chooseSingleCardFace(sa, faces, prompt);
+        // Alternate printings can offer the same card name more than once.
+        var faces = new TreeSet<>(Comparator.comparing(ICardFace::getName));
+        data.getCommonCards().streamAllFaces().filter(filter).forEach(faces::add);
+        return chooseSingleCardFace(sa, List.copyOf(faces), prompt);
     }
 
     @Override

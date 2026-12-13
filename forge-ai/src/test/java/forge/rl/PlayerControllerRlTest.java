@@ -1,7 +1,9 @@
 package forge.rl;
 
 import com.google.common.collect.ArrayListMultimap;
+import forge.StaticData;
 import forge.ai.PlayerControllerAi;
+import forge.card.ICardFace;
 import forge.game.ability.AbilityKey;
 import forge.game.ability.AbilityUtils;
 import forge.game.card.CardCollection;
@@ -14,6 +16,7 @@ import forge.game.zone.ZoneType;
 import org.testng.annotations.Test;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +30,58 @@ public class PlayerControllerRlTest {
             if (value.equals(actions.get(i).get(field))) return i;
         }
         throw new AssertionError("Missing " + field + " = " + value + " in " + actions);
+    }
+
+    @Test
+    public void opponentNamingALandCannotDisableACreatureAbility() {
+        var duel = create((state, actions) -> {
+            assertEquals(stage(state), "priority");
+            var land = ref(state, "Fabled Passage");
+            var activations = actions.stream().filter(a -> land.equals(a.get("source"))).toList();
+            assertEquals(activations.size(), 1);
+            assertEquals(activations.get(0).get("mana_ability"), true);
+            return match(actions, "source", ref(state, "Aang, Swift Savior"));
+        });
+        var aang = duel.add(duel.actor(), ZoneType.Battlefield, "Aang, Swift Savior");
+        duel.add(duel.actor(), ZoneType.Battlefield, "Fabled Passage");
+        assertEquals(nameLand(duel, duel.opponent()), "Fabled Passage");
+        duel.game().getAction().checkStaticAbilities();
+        assertSame(duel.choose().get(0).getHostCard(), aang);
+    }
+
+    @Test
+    public void opponentCanNameALandEvenWhenTheAgentHasNone() {
+        var duel = create((state, actions) -> { throw new AssertionError(stage(state)); });
+        var face = StaticData.instance().getCommonCards().getFaceByName(nameLand(duel, duel.opponent()));
+        assertTrue(face.getType().isLand());
+    }
+
+    @Test
+    public void gymOffersEachLandNameOnceAcrossPages() {
+        var offered = new ArrayList<String>();
+        var duel = create((state, actions) -> {
+            assertEquals(stage(state), "card_name");
+            for (var row : actions) {
+                if ("name".equals(row.get("kind"))) offered.add((String) row.get("value"));
+            }
+            if (actions.stream().anyMatch(a -> "next_page".equals(a.get("kind")))) {
+                return index(actions, "next_page");
+            }
+            return match(actions, "value", offered.get(offered.size() - 1));
+        });
+        var chosen = nameLand(duel, duel.actor());
+        var expected = StaticData.instance().getCommonCards().streamAllFaces()
+                .filter(face -> face.getType().isLand()).map(ICardFace::getName).distinct().sorted().toList();
+        assertEquals(offered, expected);
+        assertEquals(chosen, expected.get(expected.size() - 1));
+    }
+
+    private static String nameLand(DuelPosition duel, Player owner) {
+        var hamlet = duel.add(owner, ZoneType.Battlefield, "Petrified Hamlet");
+        var name = hamlet.getTriggers().get(0).getOverridingAbility();
+        name.setActivatingPlayer(owner);
+        AbilityUtils.resolve(name);
+        return hamlet.getNamedCard();
     }
 
     @Test

@@ -1896,6 +1896,10 @@ public class PlayerControllerAi extends PlayerController {
 
     @Override
     public String chooseCardName(SpellAbility sa, Predicate<ICardFace> cpp, String valid, String message) {
+        final Predicate<String> mayName = name -> {
+            final ICardFace face = StaticData.instance().getCommonCards().getFaceByName(name);
+            return face != null && cpp.test(face);
+        };
         if (sa.hasParam("AILogic")) {
             CardCollectionView aiLibrary = player.getCardsIn(ZoneType.Library);
             CardCollectionView oppLibrary = player.getStrongestOpponent().getCardsIn(ZoneType.Library);
@@ -1948,16 +1952,21 @@ public class PlayerControllerAi extends PlayerController {
                 name = NamedDiscard.chooseName(player, sa, valid);
             }
 
-            if (!StringUtils.isBlank(name)) {
+            if (!StringUtils.isBlank(name) && mayName.test(name)) {
                 return name;
             }
         } else {
             final String outside = forge.ai.simulation.ConsultationWin.nameOutsideLibrary(player, sa);
-            if (outside != null) {
+            if (outside != null && mayName.test(outside)) {
                 return outside; // Demonic Consultation with Thassa's Oracle: a card that is not in the library
             }
             CardCollectionView list = CardLists.filterControlledBy(getGame().getCardsInGame(), player.getOpponents());
-            list = CardLists.filter(list, CardPredicates.NON_LANDS);
+            // A naming restriction concerns the printed face, even when a permanent has changed type.
+            list = CardLists.filter(list, c -> mayName.test(c.getName()));
+            final CardCollectionView nonlands = CardLists.filter(list, CardPredicates.NON_LANDS);
+            if (!nonlands.isEmpty()) {
+                list = nonlands;
+            }
             if (!list.isEmpty()) {
                 // Meddling Mage: not the name another copy already holds, and a key card of the opponent's deck first (#12801)
                 final Set<String> taken = SpecialCardAi.namesTakenByOtherCopies(player, sa);
@@ -1992,7 +2001,12 @@ public class PlayerControllerAi extends PlayerController {
                 return ComputerUtilCard.getBestAI(keyCards.isEmpty() ? pool : keyCards).getName();
             }
         }
-        return "Morphling";
+        if (mayName.test("Morphling")) {
+            return "Morphling";
+        }
+        StaticData.instance().ensureAllCardsLoaded();
+        return StaticData.instance().getCommonCards().streamAllFaces()
+                .filter(cpp).map(ICardFace::getName).min(String::compareTo).orElse("");
     }
 
     @Override
