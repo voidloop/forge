@@ -1,7 +1,9 @@
 package forge.rl;
 
+import forge.game.ability.AbilityKey;
 import forge.game.card.CounterEnumType;
 import forge.game.player.PlaySpellAbility;
+import forge.game.trigger.TriggerType;
 import forge.game.zone.ZoneType;
 import org.testng.annotations.Test;
 
@@ -13,6 +15,60 @@ import static forge.rl.DuelPosition.*;
 import static org.testng.Assert.*;
 
 public class CounterCostTest {
+    @Test
+    public void doublingMillionsOfCountersStillTriggersOnceForTheEntireAmount() {
+        var duel = create((state, actions) -> 0);
+        var hydra = duel.add(duel.actor(), ZoneType.Battlefield, "Mossborn Hydra");
+        duel.add(duel.actor(), ZoneType.Battlefield, "Earth Kingdom General");
+        duel.game().getTriggerHandler().resetActiveTriggers();
+        int amount = 48_775_168;
+        hydra.setCounters(CounterEnumType.P1P1, amount);
+        hydra.addCounterInternal(CounterEnumType.P1P1, amount, duel.actor(), true, null, AbilityKey.newMap());
+        assertEquals(hydra.getCounters(CounterEnumType.P1P1), amount * 2);
+        var stack = duel.game().getStack();
+        assertTrue(stack.addAllTriggeredAbilitiesToStack());
+        assertEquals(stack.size(), 1);
+        assertEquals(stack.peek().getTriggeringObject(AbilityKey.Amount), Integer.valueOf(amount));
+    }
+
+    @Test
+    public void activeAndDelayedTriggersSeeTheTwelfthCounterDuringABatch() {
+        for (boolean delayed : List.of(false, true)) {
+            var duel = create((state, actions) -> 0);
+            var clock = duel.add(duel.actor(), ZoneType.Battlefield, "Midnight Clock");
+            var handler = duel.game().getTriggerHandler();
+            var stack = duel.game().getStack();
+            var trigger = clock.getTriggers().stream()
+                    .filter(t -> t.getMode() == TriggerType.CounterAdded).findFirst().orElseThrow();
+            if (delayed) {
+                handler.clearActiveTriggers(clock, null);
+                handler.registerDelayedTrigger(trigger);
+            } else {
+                handler.resetActiveTriggers();
+            }
+            clock.setCounters(CounterEnumType.HOUR, 10);
+            clock.addCounterInternal(CounterEnumType.HOUR, 3, duel.actor(), true, null, AbilityKey.newMap());
+            assertEquals(clock.getCounters(CounterEnumType.HOUR), 13);
+            assertTrue(stack.addAllTriggeredAbilitiesToStack());
+            assertEquals(stack.size(), 1);
+        }
+    }
+
+    @Test
+    public void frozenCountersWaitForTriggersRegisteredBeforeUnfreezing() {
+        var duel = create((state, actions) -> 0);
+        var handler = duel.game().getTriggerHandler();
+        var stack = duel.game().getStack();
+        var mage = duel.add(duel.actor(), ZoneType.Battlefield, "Fathom Mage");
+        handler.clearActiveTriggers(mage, null);
+        stack.freezeStack(null);
+        mage.addCounterInternal(CounterEnumType.P1P1, 2, duel.actor(), true, null, AbilityKey.newMap());
+        handler.registerActiveTrigger(mage, false);
+        stack.unfreezeStack();
+        assertTrue(stack.addAllTriggeredAbilitiesToStack());
+        assertEquals(stack.size(), 2);
+    }
+
     @Test
     public void cancellingSoulImmolationRefundsOnlyTheAnnouncedBlightAndSpentMana() {
         for (int x : List.of(2, 0)) {

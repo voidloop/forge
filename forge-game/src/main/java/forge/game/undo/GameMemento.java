@@ -1,6 +1,7 @@
 package forge.game.undo;
 
 import com.google.common.collect.Multimap;
+import com.google.common.collect.Multiset;
 import com.google.common.collect.Table;
 
 import java.lang.reflect.Array;
@@ -34,7 +35,7 @@ public final class GameMemento {
             "forge.game.GameRules", "forge.game.GameLog", "forge.game.player.PlayerController",
             "forge.game.player.RegisteredPlayer" };
 
-    private enum Kind { LEAF, OBJECT, ARRAY, COLLECTION, MAP, MULTIMAP, TABLE }
+    private enum Kind { LEAF, OBJECT, ARRAY, COLLECTION, MAP, MULTIMAP, MULTISET, TABLE }
 
     private static final int P_REF = 0, P_INT = 1, P_LONG = 2, P_BOOL = 3, P_DOUBLE = 4, P_FLOAT = 5,
             P_BYTE = 6, P_SHORT = 7, P_CHAR = 8;
@@ -66,6 +67,7 @@ public final class GameMemento {
     }
 
     private static long arr(int n) { return n == 0 ? 0L : 16L + 8L * n; }   // empty arrays are shared constants
+    private static long intArrayBytes(int n) { return n == 0 ? 0L : 16L + 4L * n; }
 
     /** Non-final fields of one object: references in refs[], primitives (as raw bits) in prims[]. */
     private static final class ObjSnap extends Snap {
@@ -79,6 +81,36 @@ public final class GameMemento {
         final Object[] items;
         SeqSnap(Object[] items) { this.items = items; }
         @Override long bytes() { return 16L + arr(items.length); }
+    }
+
+    // A card can hold millions of identical counters. Iterating the collection
+    // directly would store one reference per counter in every rollback snapshot.
+    private static final class MultisetSnap extends Snap {
+        final Object[] elements;
+        final int[] counts;
+
+        MultisetSnap(Multiset<?> set) {
+            int size = set.entrySet().size();
+            elements = size == 0 ? NO_OBJECTS : new Object[size];
+            counts = size == 0 ? NO_INTS : new int[size];
+            int i = 0;
+            for (var entry : set.entrySet()) {
+                elements[i] = entry.getElement();
+                counts[i++] = entry.getCount();
+            }
+        }
+
+        boolean matches(Multiset<?> set) {
+            if (elements.length != set.entrySet().size()) { return false; }
+            int i = 0;
+            for (var entry : set.entrySet()) {
+                if (elements[i] != entry.getElement() || counts[i] != entry.getCount()) { return false; }
+                i++;
+            }
+            return true;
+        }
+
+        @Override long bytes() { return 24L + arr(elements.length) + intArrayBytes(counts.length); }
     }
 
     private static final class PrimArrSnap extends Snap {
@@ -161,7 +193,6 @@ public final class GameMemento {
             for (int i = 0; i < primIndexes.length; i++) { now.prims[primIndexes[i]] = oldPrims[i]; }
             return now;
         }
-        private static long intArrayBytes(int n) { return n == 0 ? 0L : 16L + 4L * n; }
         private static long longArrayBytes(int n) { return n == 0 ? 0L : 16L + 8L * n; }
         static long estimatedBytes(int refs, int prims) {
             return 32L + intArrayBytes(refs) + arr(refs) + intArrayBytes(prims) + longArrayBytes(prims);
@@ -357,6 +388,14 @@ public final class GameMemento {
                     for (int i = 0; i < kv.length; i += 2) { m.put(kv[i], kv[i + 1]); }
                     break;
                 }
+                case MULTISET: {
+                    final Multiset<Object> set = (Multiset<Object>) c;
+                    final MultisetSnap saved = (MultisetSnap) snap;
+                    if (saved.matches(set)) { break; }
+                    set.clear();
+                    for (int i = 0; i < saved.elements.length; i++) { set.add(saved.elements[i], saved.counts[i]); }
+                    break;
+                }
                 case TABLE: {
                     final Table<Object, Object, Object> t = (Table<Object, Object, Object>) c;
                     final Object[] rcv = ((SeqSnap) snap).items;
@@ -442,6 +481,10 @@ public final class GameMemento {
                 }
             } else if (a instanceof SeqSnap x && b instanceof SeqSnap y) {
                 if (!sameItems(x.items, y.items, y.items.length)) { out.add("container " + n); }
+            } else if (a instanceof MultisetSnap x && b instanceof MultisetSnap y) {
+                if (!sameItems(x.elements, y.elements, y.elements.length) || !Arrays.equals(x.counts, y.counts)) {
+                    out.add("multiset " + n);
+                }
             } else if (a instanceof PrimArrSnap x && b instanceof PrimArrSnap y) {
                 if (!samePrimArray(x.copy, y.copy)) { out.add("primitive array " + n); }
             } else {
@@ -478,6 +521,7 @@ public final class GameMemento {
             if (isMap) { return Kind.MAP; }
             if (isMulti) { return Kind.MULTIMAP; }
             if (isTable) { return Kind.TABLE; }
+            if (Multiset.class.isAssignableFrom(c)) { return Kind.MULTISET; }
             return Kind.COLLECTION;
         }
         if (c.isAnonymousClass() || c.isSynthetic() || n.contains("$$")) { return Kind.LEAF; } // closures
@@ -918,6 +962,16 @@ public final class GameMemento {
             final Kind k = kindOf(o.getClass());
             if (k == Kind.OBJECT) { return snapObject(n); }
             if (k == Kind.ARRAY && o.getClass().getComponentType().isPrimitive()) { return snapPrimArray(n); }
+            if (k == Kind.MULTISET) {
+                final Multiset<?> set = (Multiset<?>) o;
+                for (Object element : set.elementSet()) { enqueue(element); }
+                if (n.snap instanceof MultisetSnap prev && prev.matches(set)) {
+                    lastReused++;
+                    return prev;
+                }
+                lastAllocated++;
+                return new MultisetSnap(set);
+            }
             return snapSequence(n, k);
         }
 

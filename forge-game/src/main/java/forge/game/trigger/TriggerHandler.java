@@ -41,6 +41,7 @@ import io.sentry.Breadcrumb;
 import io.sentry.Sentry;
 
 public class TriggerHandler {
+    private static final int MAX_WAITING_TRIGGERS = 9_999;
     private final Set<TriggerType> suppressedModes = EnumSet.noneOf(TriggerType.class);
     private boolean allSuppressed = false;
     private final List<Trigger> activeTriggers = new ArrayList<>();
@@ -257,6 +258,21 @@ public class TriggerHandler {
         return false;
     }
 
+    public final void runCounterAdded(final Map<AbilityKey, Object> params, int oldValue, int amount) {
+        // A frozen stack can gain listeners before it unfreezes. Keep all events
+        // Forge would queue, even when there are no listeners at the moment.
+        int room = game.getStack().isFrozen() ? MAX_WAITING_TRIGGERS - waitingTriggers.size() : 0;
+        if (amount > room && amount > 1
+                && activeTriggers.stream().noneMatch(t -> t.getMode() == TriggerType.CounterAdded)
+                && delayedTriggers.stream().noneMatch(t -> t.getMode() == TriggerType.CounterAdded)) {
+            amount = room;
+        }
+        for (int i = 0; i < amount; i++) {
+            params.put(AbilityKey.CounterAmount, oldValue + i + 1);
+            runTrigger(TriggerType.CounterAdded, AbilityKey.newMap(params), false);
+        }
+    }
+
     public final void runTrigger(final TriggerType mode, final Map<AbilityKey, Object> runParams, boolean holdTrigger) {
         if (isTriggerSuppressed(mode)) {
             return;
@@ -268,7 +284,7 @@ public class TriggerHandler {
         // we can just run further triggers directly, side effects are highly unlikely
         // (could also make this depend on Runtime.getRuntime().freeMemory()
         // - but probably overkill)
-        boolean canWait = waitingTriggers.size() < 9999;
+        boolean canWait = waitingTriggers.size() < MAX_WAITING_TRIGGERS;
         if (mode == TriggerType.Always) {
             runStateTrigger(runParams);
         } else if (canWait && (game.getStack().isFrozen() || holdTrigger) && mode != TriggerType.TapsForMana && mode != TriggerType.ManaAdded) {

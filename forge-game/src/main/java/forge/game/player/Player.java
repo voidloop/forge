@@ -909,10 +909,7 @@ public class Player extends GameEntity implements Comparable<Player> {
         if (params != null) {
             runParams.putAll(params);
         }
-        for (int i = 0; i < addAmount; i++) {
-            runParams.put(AbilityKey.CounterAmount, oldValue + i + 1);
-            getGame().getTriggerHandler().runTrigger(TriggerType.CounterAdded, AbilityKey.newMap(runParams), false);
-        }
+        getGame().getTriggerHandler().runCounterAdded(runParams, oldValue, addAmount);
         runParams.put(AbilityKey.CounterAmount, addAmount);
         getGame().getTriggerHandler().runTrigger(TriggerType.CounterAddedOnce, AbilityKey.newMap(runParams), false);
         if (table != null) {

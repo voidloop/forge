@@ -1,5 +1,6 @@
 package forge.game.undo;
 
+import com.google.common.collect.HashMultiset;
 import forge.game.mementotest.Model;
 import forge.game.mementotest.Model.Item;
 import forge.game.mementotest.Model.KeyedItem;
@@ -16,6 +17,31 @@ import java.util.Random;
  * what changed, byte accounting that never drifts, and refusal instead of corruption when a memento cannot be used.
  */
 public class GameMementoTest {
+
+    @Test
+    public void multisetSizeDependsOnDistinctElementsAndRestoresTheirCounts() {
+        final Item counter = new Item(1);
+        final var counters = HashMultiset.<Item>create();
+        counters.add(counter);
+        final GameMemento.Recorder recorder = new GameMemento.Recorder();
+        recorder.capture(counters);
+        final long single = recorder.liveBytes();
+        counters.setCount(counter, 1_524_224);
+        final GameMemento many = recorder.capture(counters);
+        AssertJUnit.assertEquals(single, recorder.liveBytes());
+        final GameMemento before = GameMemento.capture(counters);
+        AssertJUnit.assertTrue(before.diff(GameMemento.capture(counters)).isEmpty());
+
+        counter.name = "changed";
+        counters.clear();
+        counters.add(new Item(2));
+        recorder.capture(counters);
+        AssertJUnit.assertTrue(many.restore());
+        AssertJUnit.assertEquals(1_524_224, counters.count(counter));
+        AssertJUnit.assertEquals(1, counters.elementSet().size());
+        AssertJUnit.assertTrue(before.diff(GameMemento.capture(counters)).isEmpty());
+        assertAccounting(recorder);
+    }
 
     // ---- helpers
 

@@ -1805,11 +1805,7 @@ public class Card extends GameEntity implements Comparable<Card>, IHasSVars, ITr
             if (params != null) {
                 runParams.putAll(params);
             }
-            for (int i = 0; i < addAmount; i++) {
-                runParams.put(AbilityKey.CounterAmount, oldValue + i + 1);
-                getGame().getTriggerHandler().runTrigger(
-                        TriggerType.CounterAdded, AbilityKey.newMap(runParams), false);
-            }
+            getGame().getTriggerHandler().runCounterAdded(runParams, oldValue, addAmount);
             if (addAmount > 0) {
                 runParams.put(AbilityKey.CounterAmount, addAmount);
                 runParams.put(AbilityKey.FirstTime, addedThisTurn == 0);
