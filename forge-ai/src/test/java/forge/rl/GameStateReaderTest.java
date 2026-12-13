@@ -46,6 +46,7 @@ public class GameStateReaderTest {
 
     @BeforeClass
     public void initialize() {
+        if (StaticData.instance() != null) return;
         String res = Path.of("..", "forge-gui", "res").toAbsolutePath().normalize() + "/";
         Lang.createInstance("en-US");
         Localizer.getInstance().initialize("en-US", res + "languages");
@@ -222,6 +223,7 @@ public class GameStateReaderTest {
         Card publicCard = add(fixture, fixture.opponent(), ZoneType.Graveyard, "Forest");
         Card hidden = add(fixture, fixture.opponent(), ZoneType.Hand, "Shock");
         source.setChosenNumber(42, true);
+        source.setSecretChosenPlayer(fixture.observer());
         source.setChosenCards(List.of(publicCard, hidden));
         var reader = new GameStateReader(fixture.game(), fixture.observer());
         var state = reader.snapshot();
@@ -230,6 +232,9 @@ public class GameStateReaderTest {
         assertEquals(rows(state, "card_links"), List.of(Map.of("kind", "chosen_card", "source", bears.get("id"),
                 "target", namedCard(state, "Forest").get("id"))));
         source.setChosenNumber(42);
+        source.revealChosenPlayer();
+        assertTrue(rows(reader.snapshot(), "card_links").contains(Map.of("kind", "chosen_player",
+                "source", bears.get("id"), "target", "p0")));
         assertEquals(namedCard(reader.snapshot(), "Grizzly Bears").get("choices"), List.of("chosen number: 42"));
     }
 
@@ -451,6 +456,24 @@ public class GameStateReaderTest {
         fail("Live native object escaped: " + value.getClass().getName());
     }
     @Test
+    public void playingARevealedLandAndOneDoorLeavesOnlyTheUnplayedCardKnown() {
+        var f = fixture();
+        var land = add(f, f.opponent(), ZoneType.Hand, "Forest");
+        var shock = add(f, f.opponent(), ZoneType.Hand, "Shock");
+        var room = add(f, f.opponent(), ZoneType.Hand, "Unholy Annex");
+        var reader = new GameStateReader(f.game(), f.observer());
+        reader.knowledge().revealed(List.of(land.getView(), shock.getView(), room.getView()),
+                ZoneType.Hand, f.opponent().getView());
+        f.game().getAction().moveToPlay(land, null, null);
+        assertEquals(rows(reader.snapshot(), "knowledge").size(), 2);
+        room.setState(CardStateName.RightSplit, true);
+        assertEquals(room.getName(), "Ritual Chamber");
+        f.game().getAction().moveToStack(room, room.getFirstSpellAbility());
+        var known = rows(reader.snapshot(), "knowledge");
+        assertEquals(known.stream().map(row -> row.get("name")).toList(), List.of("Shock"));
+    }
+
+    @Test
     public void observerRemembersDisclosuresWithoutTrackingSecretMoves() {
         Fixture f = fixture();
         Card shock = add(f, f.opponent(), ZoneType.Hand, "Shock");
@@ -462,7 +485,7 @@ public class GameStateReaderTest {
         knowledge.revealed(List.of(shock.getView()), ZoneType.Hand, f.opponent().getView());
         Card anotherShock = add(f, f.opponent(), ZoneType.Hand, "Shock");
         knowledge.revealed(List.of(anotherShock.getView()), ZoneType.Hand, f.opponent().getView());
-        knowledge.scry(List.of(forest.getView()), List.of());
+        knowledge.arranged(List.of(forest.getView()), List.of(), false);
         var disclosed = rows(reader.snapshot(), "knowledge");
         assertEquals(disclosed.stream().filter(r -> "Shock".equals(r.get("name")))
                 .map(r -> r.get("count")).toList(), List.of(1));

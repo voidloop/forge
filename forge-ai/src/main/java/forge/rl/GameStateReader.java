@@ -9,6 +9,7 @@ import forge.card.ColorSet;
 import forge.card.MagicColor;
 import forge.game.Game;
 import forge.game.GameEntity;
+import forge.game.ability.AbilityKey;
 import forge.game.card.Card;
 import forge.game.card.CardView;
 import forge.game.combat.Combat;
@@ -17,6 +18,7 @@ import forge.game.staticability.StaticAbilityMustAttack;
 import forge.game.staticability.StaticAbilityMustBlock;
 import forge.game.keyword.Keyword;
 import forge.game.keyword.KeywordInterface;
+import forge.game.mana.Mana;
 import forge.game.player.Player;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
@@ -24,6 +26,7 @@ import forge.game.spellability.TargetChoices;
 import forge.game.zone.ZoneType;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -64,12 +67,17 @@ public final class GameStateReader {
     }
 
     public Map<String, Object> snapshot() {
+        return snapshot(Set.of());
+    }
+
+    /** A search or a look effect can disclose cards for this prompt only. */
+    Map<String, Object> snapshot(Collection<CardView> disclosed) {
         resetSnapshotReferences();
 
         List<Card> visibleCards = new ArrayList<>();
         List<Map<String, Object>> zones = new ArrayList<>();
         for (Player player : game.getRegisteredPlayers()) {
-            collectZones(player, zones, visibleCards);
+            collectZones(player, zones, visibleCards, disclosed);
         }
 
         // Stack targets can refer to other entries, so assign all IDs before reading them.
@@ -87,10 +95,11 @@ public final class GameStateReader {
         for (Player player : game.getRegisteredPlayers()) {
             players.add(readPlayer(player));
         }
-        return data("version", 2, "scope", "current_observation", "id_scope", "snapshot",
+        return data("version", 3, "scope", "current_observation", "id_scope", "snapshot",
                 "observer", playerIds.get(observer), "game", readGame(), "players", players,
                 "zones", zones, "cards", cards, "card_links", readCardLinks(visibleCards), "stack", readStack(), "combat", readCombat(),
                 "knowledge", knowledge.rows(visibleCards, playerIds),
+                "private_choices", knowledge.privateChoices(visibleCards, knownCardIds),
                 "history", readHistory(), "effects", readEffects(visibleCards),
                 "coverage", data("remembered_cards", true, "complete_history", false,
                         "pending_delayed_effects", false, "complete_effect_durations", false));
@@ -132,9 +141,61 @@ public final class GameStateReader {
         stackIds.clear();
     }
 
-    /** Returns the reference only if the card's identity was known before selection. */
-    String knownCardReference(final Card card) {
-        return knownCardIds.get(card);
+    private boolean canSee(Card card) {
+        // In a headless match the PlayerView opponent list can be empty, including at the toss.
+        // Never infer that the other seat's sideboard is public from that list.
+        if (card.isInZone(ZoneType.Sideboard) && card.getOwner() != observer) {
+            return card.getView().mayPlayerLook(observer.getView());
+        }
+        return card.getView().canBeShownTo(observer.getView());
+    }
+
+    boolean canIdentify(Card card) {
+        return canSee(card) && card.getView().canFaceDownBeShownTo(observer.getView());
+    }
+
+    String reference(Object object) {
+        if (object instanceof SpellAbilityStackInstance) return stackIds.get(object);
+        if (object instanceof SpellAbility spell) {
+            return stackIds.get(game.getStack().getInstanceMatchingSpellAbilityID(spell));
+        }
+        if (object instanceof Card card && !cardIds.containsKey(card)) {
+            // Mana and triggers may refer to last known information. Never link across zone changes.
+            for (var entry : cardIds.entrySet()) {
+                if (card.equalsWithGameTimestamp(entry.getKey())) return entry.getValue();
+            }
+            return null;
+        }
+        return entityReference((GameEntity) object);
+    }
+
+    Map<String, Object> abilityContext(SpellAbility ability) {
+        var root = ability.getRootAbility();
+        var source = root.getHostCard();
+        var targets = new ArrayList<Map<String, Object>>();
+        for (var group : root.getAllTargetChoices()) addTargets(group, targets);
+        var context = data("source", reference(source), "controller", playerIds.get(root.getActivatingPlayer()),
+                "x", root.getXManaCostPaid(), "targets", targets);
+        // Simultaneous instances of the same trigger may refer to different objects.
+        // Resolve only public references, never serialize the native trigger map.
+        var triggering = new LinkedHashMap<String, Object>();
+        root.getTriggeringObjects().forEach((key, value) -> {
+            if (value instanceof GameEntity || value instanceof SpellAbility || value instanceof SpellAbilityStackInstance) {
+                String id = reference(value);
+                if (id != null) triggering.put(key.name(), id);
+            } else if ((key == AbilityKey.DamageAmount || key == AbilityKey.LifeAmount) && value instanceof Integer) {
+                triggering.put(key.name(), value);
+            }
+        });
+        if (!triggering.isEmpty()) context.put("triggering", triggering);
+        if (source != null && canIdentify(source)) {
+            context.put("description", root.isWrapper() ? root.getTrigger().toString() : root.toUnsuppressedString());
+            var costs = new ArrayList<String>();
+            root.getOptionalCosts().forEach(cost -> costs.add(cost.name()));
+            context.put("optional_costs", costs);
+            if (ability != root) context.put("part", ability.getDescription());
+        }
+        return context;
     }
 
     private Map<String, Object> readGame() {
@@ -188,13 +249,13 @@ public final class GameStateReader {
     }
 
     private void collectZones(final Player player, final List<Map<String, Object>> zones,
-                              final List<Card> visibleCards) {
+                              final List<Card> visibleCards, Collection<CardView> disclosed) {
         for (ZoneType zone : ZONES) {
             List<Card> shown = new ArrayList<>();
             int count = 0;
             for (Card card : player.getCardsIn(zone, false)) {
                 count++;
-                if (card.getView().canBeShownTo(observer.getView())) {
+                if (canSee(card) || disclosed.contains(card.getView())) {
                     shown.add(card);
                 }
             }
@@ -382,7 +443,8 @@ public final class GameStateReader {
                 for (Player goader : card.getGoaded()) addLink(links, "goaded_by", card, goader);
             }
             if (knownCardIds.containsKey(card)) {
-                addLink(links, "chosen_player", card, card.getChosenPlayer());
+                var chosenPlayer = card.getView().getChosenPlayer();
+                if (chosenPlayer != null) addLink(links, "chosen_player", card, game.getPlayer(chosenPlayer));
                 for (Card chosen : card.getChosenCards()) addLink(links, "chosen_card", card, chosen);
             }
         }
@@ -518,6 +580,27 @@ public final class GameStateReader {
         return result;
     }
 
+    static Map<String, Object> manaProperties(Mana mana) {
+        var properties = data("snow", mana.isSnow(), "restricted", mana.isRestricted(),
+                "persistent", mana.isPersistentMana(), "combat", mana.isCombatMana());
+        var part = mana.getManaAbility();
+        if (part != null) {
+            if (mana.isRestricted()) {
+                properties.put("restriction", part.getManaRestrictions());
+                properties.put("extra_restriction", part.getExtraManaRestriction());
+            }
+            if (part.getKeywords() != null) {
+                properties.put("keywords", part.getKeywords());
+                properties.put("keyword_type", part.getAddsKeywordsType());
+                properties.put("until", part.getAddsKeywordsUntil());
+            }
+            if (part.isCannotCounterPaidWith()) properties.put("uncounterable", true);
+            if (mana.addsCounters(null)) properties.put("adds_counters", true);
+            if (mana.triggersWhenSpent()) properties.put("triggers_when_spent", true);
+        }
+        return properties;
+    }
+
     private List<Map<String, Object>> readEffects(List<Card> visibleCards) {
         List<Map<String, Object>> effects = new ArrayList<>();
         for (Card card : visibleCards) {
@@ -550,12 +633,13 @@ public final class GameStateReader {
         for (Player player : game.getRegisteredPlayers()) {
             for (var mana : player.getManaPool()) {
                 var part = mana.getManaAbility();
-                if (part == null || !(mana.isRestricted() || mana.isPersistentMana() || mana.isCombatMana())) continue;
-                effects.add(data("kind", "mana", "source", knownCardIds.get(mana.getSourceCard()),
-                        "controller", playerIds.get(player), "color", MagicColor.toLongString(mana.getColor()),
-                        "text", String.join(" ", Objects.toString(part.getManaRestrictions(), ""),
-                                Objects.toString(part.getExtraManaRestriction(), ""),
-                                mana.isPersistentMana() ? "persistent" : "", mana.isCombatMana() ? "combat" : "").trim()));
+                if (!mana.isSnow() && !mana.isRestricted() && !mana.isPersistentMana() && !mana.isCombatMana()
+                        && !mana.triggersWhenSpent() && !mana.addsCounters(null) && !mana.addsKeywords(null)
+                        && (part == null || !part.isCannotCounterPaidWith())) continue;
+                var effect = data("kind", "mana", "source", reference(mana.getSourceCard()),
+                        "controller", playerIds.get(player), "color", MagicColor.toLongString(mana.getColor()));
+                effect.putAll(manaProperties(mana));
+                effects.add(effect);
             }
         }
         return effects;

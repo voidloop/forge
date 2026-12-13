@@ -11,6 +11,7 @@ import forge.game.player.Player;
 import forge.game.player.PlayerView;
 import forge.game.zone.ZoneType;
 import forge.game.zone.ZoneView;
+import forge.item.IPaperCard;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,6 +30,10 @@ final class ObservedKnowledge {
         @Override public boolean equals(Object other) { return other instanceof Face face && name.equals(face.name); }
         @Override public int hashCode() { return name.hashCode(); }
 
+        static Face of(IPaperCard printed) {
+            return of(printed.getName(), printed.getRules().getOracleText(), printed.getRules().getType());
+        }
+
         static Face of(String name, String text, CardTypeView type) {
             var types = new ArrayList<String>();
             type.getSupertypes().forEach(t -> types.add(t.toString()));
@@ -39,18 +44,42 @@ final class ObservedKnowledge {
     }
 
     private record Memory(Face face, ZoneView zone) { }
+    private record Secret(long timestamp, String kind, Object value) { }
     private final Player observer;
+    private final ZoneView ownHand;
+    private final Map<Integer, Secret> secrets = new HashMap<>();
     private final Map<String, Integer> deckCounts = new HashMap<>();
     private final Map<String, Face> deckFaces = new HashMap<>();
     private final Map<Integer, Face> visibleFaces = new HashMap<>();
+    private final Map<Integer, ZoneView> pendingExiles = new HashMap<>();
     // A repeated partial reveal can show the same physical card; only quantities are observable.
     private final Map<Memory, Integer> remembered = new HashMap<>();
     private final List<Face> knownTop = new ArrayList<>();
-    private final Set<Integer> scryMoves = new HashSet<>();
+    private final List<Face> knownBottom = new ArrayList<>();
+    private final Set<Integer> arrangedMoves = new HashSet<>();
+    private int expectedDrawCount = -1;
 
     ObservedKnowledge(Game game, Player observer) {
         this.observer = observer;
+        ownHand = new ZoneView(observer.getView(), ZoneType.Hand);
         game.subscribeToEvents(this);
+    }
+
+    // Record only answers given by this controller. CardView withholds these values
+    // from both players until reveal, even from the player who made the choice.
+    void rememberChoice(Card host, String kind, Object answer) {
+        secrets.put(host.getId(), new Secret(host.getGameTimestamp(), kind, answer));
+    }
+
+    List<Map<String, Object>> privateChoices(List<Card> visible, Map<Card, String> knownIds) {
+        var result = new ArrayList<Map<String, Object>>();
+        for (var card : visible) {
+            var answer = secrets.get(card.getId());
+            if (answer != null && knownIds.containsKey(card) && card.getGameTimestamp() == answer.timestamp()) {
+                result.add(Map.of("source", knownIds.get(card), "kind", answer.kind(), "value", answer.value()));
+            }
+        }
+        return result;
     }
 
     void revealed(Iterable<CardView> cards, ZoneType zone, PlayerView owner) {
@@ -65,6 +94,8 @@ final class ObservedKnowledge {
     }
 
     private void recordDisclosure(Memory memory, int quantity) {
+        // Our hand is already visible. A split card can change its name before it leaves.
+        if (memory.zone().equals(ownHand)) return;
         int previous = remembered.getOrDefault(memory, 0);
         if (previous >= quantity) return;
         remembered.put(memory, quantity);
@@ -89,25 +120,59 @@ final class ObservedKnowledge {
         return Face.of(face.getName(), face.getOracleText(), face.getType());
     }
 
-    void scry(Iterable<CardView> top, Iterable<CardView> bottom) {
+    private void forgetPositions() {
         knownTop.clear();
-        scryMoves.clear();
-        var cards = new ArrayList<CardView>();
-        for (CardView card : top) {
+        knownBottom.clear();
+        arrangedMoves.clear();
+        expectedDrawCount = -1;
+    }
+
+    void keptOnTop(CardView card) {
+        if (knownTop.isEmpty() && knownBottom.size() < observer.getZone(ZoneType.Library).size()) {
             knownTop.add(faceOf(card));
-            cards.add(card);
         }
-        bottom.forEach(cards::add);
-        cards.forEach(card -> scryMoves.add(card.getId()));
+    }
+
+    void arranged(Iterable<CardView> top, Iterable<CardView> moved, boolean surveil) {
+        // A second look only replaces the inspected prefix, even if a previous
+        // scry or London mulligan left known cards at the bottom.
+        arrangedMoves.clear();
+        var cards = new ArrayList<CardView>();
+        top.forEach(cards::add);
+        moved.forEach(cards::add);
+        int inspected = (int) cards.stream().filter(card -> card.getZone() == ZoneType.Library).count();
+        int untouched = observer.getZone(ZoneType.Library).size() - inspected;
+        knownTop.subList(0, Math.min(inspected, knownTop.size())).clear();
+        knownBottom.subList(0, Math.max(0, knownBottom.size() - untouched)).clear();
+        int index = 0;
+        for (CardView card : top) knownTop.add(index++, faceOf(card));
+        if (!surveil) moved.forEach(card -> knownBottom.add(faceOf(card)));
+        cards.forEach(card -> arrangedMoves.add(card.getId()));
         revealed(cards, ZoneType.Library, observer.getView());
+    }
+
+    private void verifyDraw() {
+        // Player.doDraw increments the public counter after the zone event. Other
+        // library-to-hand moves (e.g. searches) need not take a card from the top.
+        if (expectedDrawCount != -1 && expectedDrawCount != observer.getNumDrawnThisTurn()) forgetPositions();
+        expectedDrawCount = -1;
+    }
+
+    private void notePossibleDraw() {
+        if (knownTop.isEmpty() && knownBottom.isEmpty()) return;
+        expectedDrawCount = observer.getNumDrawnThisTurn() + 1;
+        boolean bottom = observer.drawsFromBottom();
+        var end = bottom ? knownBottom : knownTop;
+        // The known prefix or suffix can cover the entire remaining library.
+        if (end.isEmpty() && knownTop.size() + knownBottom.size() > observer.getZone(ZoneType.Library).size()) {
+            end = bottom ? knownTop : knownBottom;
+        }
+        if (!end.isEmpty()) end.remove(bottom ? end.size() - 1 : 0);
     }
 
     @Subscribe
     public void onShuffle(GameEventShuffle event) {
-        if (observer.getView().equals(event.player())) {
-            knownTop.clear();
-            scryMoves.clear();
-        }
+        if (observer.getView().equals(event.player())) forgetPositions();
     }
 
     @Subscribe
@@ -117,15 +182,21 @@ final class ObservedKnowledge {
         var card = event.card();
         var library = new ZoneView(observer.getView(), ZoneType.Library);
         if (library.equals(from) || library.equals(to)) {
-            // Scry reorders these very cards using a sequence of library-to-library moves.
-            if (library.equals(from) && library.equals(to) && scryMoves.remove(card.getId())) return;
-            knownTop.clear();
-            scryMoves.clear();
+            verifyDraw();
+            // Forge applies the London bottom, scry and surveil answers one card at a time.
+            boolean arranged = arrangedMoves.remove(card.getId()) &&
+                    (library.equals(to) || to != null && to.zoneType() == ZoneType.Graveyard);
+            if (library.equals(from) && ownHand.equals(to)) {
+                notePossibleDraw();
+            } else if (!arranged) {
+                forgetPositions();
+            }
+            if (library.equals(from) && library.equals(to)) return;
         }
-        if (from == null || from.equals(to)) return;
+        if (from == null || from.equals(to) || ownHand.equals(from)) return;
         Face previouslyVisible = visibleFaces.remove(card.getId());
         if (previouslyVisible != null && from.zoneType().isKnown() && handOrLibrary(to)) {
-            remembered.merge(new Memory(previouslyVisible, to), 1, Integer::sum);
+            if (!ownHand.equals(to)) remembered.merge(new Memory(previouslyVisible, to), 1, Integer::sum);
         } else if (!handOrLibrary(from)) {
             return;
         } else if (handOrLibrary(to) && from.player().equals(to.player()) && !from.player().equals(observer.getView())) {
@@ -136,19 +207,47 @@ final class ObservedKnowledge {
                     remembered.merge(uncertain(memory.face(), from.player()), 1, Integer::sum);
                 }
             }
-        } else if ((to != null && to.zoneType() == ZoneType.Graveyard && !card.isFaceDown())
-                || (observer.getView().equals(from.player()) && from.zoneType() == ZoneType.Hand)) {
-            var face = faceOf(card);
-            var exact = new Memory(face, from);
-            removeCopies(remembered.containsKey(exact) ? exact : uncertain(face, from.player()), 1);
+        } else if (to != null && to.zoneType() == ZoneType.Exile) {
+            // ChangeZoneEffect may turn the card face down after this event. Check
+            // the public destination at the next snapshot, never the old hand view.
+            pendingExiles.put(card.getId(), from);
         } else {
-            // Exile effects can turn the card face down AFTER this event. Its event name is not a disclosure.
-            remembered.keySet().removeIf(memory -> memory.zone().equals(from)
-                    || memory.zone().equals(new ZoneView(from.player(), ZoneType.None)));
+            removeDepartedCard(from, disclosedMove(card, to));
         }
     }
 
+    private void removeDepartedCard(ZoneView from, Face face) {
+        if (face != null) {
+            var exact = new Memory(face, from);
+            removeCopies(remembered.containsKey(exact) ? exact : uncertain(face, from.player()), 1);
+            return;
+        }
+        // A hidden move can remove at most one copy of any remembered name.
+        for (Memory memory : List.copyOf(remembered.keySet())) {
+            if (memory.zone().equals(from) || memory.zone().equals(new ZoneView(from.player(), ZoneType.None))) {
+                removeCopies(memory, 1);
+            }
+        }
+    }
+
+    private Face disclosedMove(CardView card, ZoneView to) {
+        if (to == null) return null;
+        if (to.zoneType() == ZoneType.Graveyard && !card.isFaceDown()) return faceOf(card);
+        // GameAction sends the old view. Check the public destination before using the
+        // name, since an opponent can cast a face-down spell from the same hand.
+        if (to.zoneType() == ZoneType.Stack || to.zoneType() == ZoneType.Battlefield) {
+            for (var current : observer.getGame().getCardsIn(to.zoneType())) {
+                if (current.getId() != card.getId() || current.isFaceDown()) continue;
+                // A split card was revealed under its full name, even if only one half is on the stack.
+                var printed = current.getPaperCard();
+                return printed == null ? faceOf(current.getView()) : Face.of(printed);
+            }
+        }
+        return null;
+    }
+
     List<Map<String, Object>> rows(List<Card> visible, Map<Player, String> players) {
+        verifyDraw();
         var ids = new HashMap<PlayerView, String>();
         players.forEach((p, id) -> ids.put(p.getView(), id));
         var visibleCounts = new HashMap<Memory, Integer>();
@@ -156,14 +255,14 @@ final class ObservedKnowledge {
         for (var card : visible) {
             var zone = card.getZone().getZoneType();
             if (zone.isKnown() && !card.isFaceDown() && card.getPaperCard() != null) {
-                var printed = card.getPaperCard();
-                visibleFaces.put(card.getId(), Face.of(printed.getName(), printed.getRules().getOracleText(),
-                        printed.getRules().getType()));
-            } else if (!card.isFaceDown() && (zone == ZoneType.Library || zone == ZoneType.Hand)) {
+                visibleFaces.put(card.getId(), Face.of(card.getPaperCard()));
+            } else if (!card.isFaceDown() && (zone == ZoneType.Library || zone == ZoneType.Hand && card.getOwner() != observer)) {
                 var memory = new Memory(faceOf(card.getView()), new ZoneView(card.getOwner().getView(), zone));
                 visibleCounts.merge(memory, 1, Integer::sum);
             }
         }
+        pendingExiles.forEach((id, from) -> removeDepartedCard(from, visibleFaces.get(id)));
+        pendingExiles.clear();
         visibleCounts.forEach(this::recordDisclosure);
         var rows = new ArrayList<Map<String, Object>>();
         var ownLibrary = new ZoneView(observer.getView(), ZoneType.Library);
@@ -173,6 +272,13 @@ final class ObservedKnowledge {
             positioned.merge(memory, 1, Integer::sum);
             rows.add(row("remembered", memory, ids, 1, i));
         }
+        int bottom = observer.getZone(ZoneType.Library).size() - knownBottom.size();
+        for (int i = 0; i < knownBottom.size(); i++) {
+            var memory = new Memory(knownBottom.get(i), ownLibrary);
+            positioned.merge(memory, 1, Integer::sum);
+            rows.add(row("remembered", memory, ids, 1, bottom + i));
+        }
+        positioned.forEach(this::recordDisclosure);
         remembered.forEach((memory, count) -> {
             int extra = count - Math.max(visibleCounts.getOrDefault(memory, 0), positioned.getOrDefault(memory, 0));
             if (extra > 0) rows.add(row("remembered", memory, ids, extra, -1));
@@ -190,7 +296,7 @@ final class ObservedKnowledge {
             for (var entry : observer.getRegisteredPlayer().getDeck().getMain()) {
                 var card = entry.getKey();
                 deckCounts.merge(card.getName(), entry.getValue(), Integer::sum);
-                deckFaces.put(card.getName(), Face.of(card.getName(), card.getRules().getOracleText(), card.getRules().getType()));
+                deckFaces.put(card.getName(), Face.of(card));
             }
         }
         var remaining = new HashMap<>(deckCounts);

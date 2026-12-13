@@ -187,7 +187,16 @@ public class ManaPool extends ManaConversionMatrix implements Iterable<Mana> {
     }
 
     public boolean removeManaNoEvent(final Mana mana) {
-        return floatingMana.remove(mana.getColor(), mana);
+        // Mana.equals can match a different source (even a non-snow source).
+        // Spend the actual unit selected whenever it is still in the pool.
+        final List<Mana> lane = floatingMana.get(mana.getColor());
+        for (Iterator<Mana> it = lane.iterator(); it.hasNext();) {
+            if (it.next() == mana) {
+                it.remove();
+                return true;
+            }
+        }
+        return lane.remove(mana);
     }
 
     public boolean removeMana(Mana... manaList) {
@@ -196,7 +205,7 @@ public class ManaPool extends ManaConversionMatrix implements Iterable<Mana> {
     public boolean removeMana(final Iterable<Mana> manaList) {
         Set<MagicColor.Color> colors = EnumSet.noneOf(MagicColor.Color.class);
         for (Mana m : manaList) {
-            if (floatingMana.remove(m.getColor(), m)) {
+            if (removeManaNoEvent(m)) {
                 colors.add(MagicColor.Color.fromByte(m.getColor()));
             }
         }

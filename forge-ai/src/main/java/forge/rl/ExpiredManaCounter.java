@@ -6,7 +6,7 @@ import forge.game.event.GameEventManaPool;
 import forge.game.player.Player;
 import forge.game.player.PlayerView;
 
-/** Counts the observed player's mana lost at phase boundaries between priority decisions. */
+/** Counts the observed player's mana lost at phase boundaries between Gym decisions. */
 public final class ExpiredManaCounter {
     private final PlayerView player;
     private int expiredMana;

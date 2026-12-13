@@ -827,6 +827,11 @@ public class Combat {
             GameEntity defender = getDefenderByAttacker(band);
             Player assigningPlayer = attacker.getController();
             orderedBlockers = blockersOrderedForDamageAssignment.get().get(attacker);
+            // Additional recipients belong only to this assignment. The player can
+            // defer this attacker or choose differently in the next damage step.
+            if (orderedBlockers != null) {
+                orderedBlockers = new CardCollection(orderedBlockers);
+            }
             // Defensive Formation is very similar to Banding with Blockers
             // It allows the defending player to assign damage instead of the attacking player
             if (defender instanceof Player && defender.hasKeyword("You assign combat damage of each creature attacking you.")) {
