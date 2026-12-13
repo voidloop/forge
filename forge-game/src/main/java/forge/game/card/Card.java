@@ -174,7 +174,8 @@ public class Card extends GameEntity implements Comparable<Card>, IHasSVars, ITr
 
     private final Table<Long, Long, Map<String, String>> changedSVars = FSnapshotTable.createTree();
 
-    private Map<StaticAbility, CardPlayOption> mayPlay = Maps.newHashMap();
+    // Permission order is visible in the menu. StaticAbility hashes include a process-wide ID.
+    private Map<StaticAbility, CardPlayOption> mayPlay = Maps.newLinkedHashMap();
 
     private final Map<Long, PlayerCollection> mayLook = Maps.newHashMap();
     private final PlayerCollection mayLookFaceDownExile = new PlayerCollection();
@@ -3824,7 +3825,7 @@ public class Card extends GameEntity implements Comparable<Card>, IHasSVars, ITr
         this.mayPlay.remove(sta);
     }
     public final Map<StaticAbility, CardPlayOption> getMayPlay() {
-        return Maps.newHashMap(mayPlay);
+        return Maps.newLinkedHashMap(mayPlay);
     }
     public final Map<StaticAbility, CardPlayOption> setMayPlay(Map<StaticAbility, CardPlayOption> mp) {
         return mayPlay = mp;

@@ -15,11 +15,15 @@ import forge.game.GameRules;
 import forge.game.GameStage;
 import forge.game.GameType;
 import forge.game.Match;
+import forge.game.ability.AbilityFactory;
 import forge.game.ability.AbilityUtils;
+import forge.game.ability.SpellAbilityEffect;
 import forge.game.card.Card;
 import forge.game.card.CardFactory;
+import forge.game.card.CardView;
 import forge.game.card.CounterEnumType;
 import forge.game.combat.Combat;
+import forge.game.keyword.Keyword;
 import forge.game.phase.PhaseType;
 import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
@@ -87,6 +91,67 @@ public class GameStateReaderTest {
     private static Map<?, ?> namedCard(Map<String, Object> state, String name) {
         return rows(state, "cards").stream().filter(card -> name.equals(card.get("name")))
                 .findFirst().orElseThrow();
+    }
+
+    @Test
+    public void commandZoneCountsOnlyEffectsInThePlayerView() {
+        Fixture fixture = fixture();
+        var owner = fixture.opponent();
+        var source = add(fixture, owner, ZoneType.Battlefield, "Enduring Curiosity");
+        var command = owner.getZone(ZoneType.Command);
+        var visible = SpellAbilityEffect.createEffect(null, source, owner, "Public effect", null,
+                fixture.game().getNextTimestamp());
+        command.add(visible);
+        var reader = new GameStateReader(fixture.game(), fixture.observer());
+        var before = reader.snapshot();
+        assertEquals(rows(before, "effects").size(), 1);
+        assertEquals(rows(before, "effects").get(0).get("card"), namedCard(before, "Public effect").get("id"));
+
+        var internal = SpellAbilityEffect.createEffect(null, source, owner, "Static Effect #108870", null,
+                fixture.game().getNextTimestamp());
+        internal.setRenderForUI(false);
+        internal.addRemembered(source);
+        command.add(internal);
+        assertEquals(CardView.getCollection(command.getCards(false)).size(), 1);
+        assertEquals(reader.snapshot(), before, "The internal helper must not affect IDs, counts or effects");
+        assertFalse(reader.canIdentify(internal));
+        assertNull(reader.reference(internal));
+    }
+
+    @Test
+    public void preparedSpellRemainsLinkedWithoutShowingItsInternalEffect() {
+        Fixture fixture = fixture();
+        var creature = add(fixture, fixture.opponent(), ZoneType.Battlefield, "Emeritus of Ideation");
+        var prepare = AbilityFactory.getAbility(creature.getSVar("DBPrepare"), creature);
+        prepare.setActivatingPlayer(fixture.opponent());
+        prepare.resolve();
+        var spell = creature.getPreparedSpell();
+        assertNotNull(spell);
+        assertEquals(creature.getView().getPreparedSpell(), spell.getView());
+        var reader = new GameStateReader(fixture.game(), fixture.observer());
+        var state = reader.snapshot();
+        assertTrue(rows(state, "effects").isEmpty());
+        assertEquals(rows(state, "card_links"), List.of(Map.of("kind", "prepared_spell",
+                "source", namedCard(state, "Emeritus of Ideation").get("id"),
+                "target", namedCard(state, "Ancestral Recall").get("id"))));
+        creature.setPrepared(null);
+        assertTrue(rows(reader.snapshot(), "card_links").isEmpty());
+    }
+
+    @Test
+    public void unearthIsPublicEvenWhenTheCreatureAlreadyHasHaste() {
+        Fixture fixture = fixture();
+        var owner = fixture.opponent();
+        var card = add(fixture, owner, ZoneType.Graveyard, "Hellspark Elemental");
+        var unearth = card.getSpellAbilities().stream().filter(a -> a.isKeyword(Keyword.UNEARTH))
+                .findFirst().orElseThrow();
+        unearth.setActivatingPlayer(owner);
+        unearth.resolve();
+        var state = new GameStateReader(fixture.game(), fixture.observer()).snapshot();
+        var creature = namedCard(state, "Hellspark Elemental");
+        assertEquals(creature.get("zone"), "battlefield");
+        assertTrue(((List<?>) creature.get("status")).contains("unearthed"));
+        assertTrue(rows(state, "effects").isEmpty());
     }
 
     @Test

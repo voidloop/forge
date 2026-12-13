@@ -152,7 +152,7 @@ public final class GameStateReader {
     }
 
     boolean canIdentify(Card card) {
-        return canSee(card) && card.getView().canFaceDownBeShownTo(observer.getView());
+        return card.getRenderForUI() && canSee(card) && card.getView().canFaceDownBeShownTo(observer.getView());
     }
 
     String reference(Object object) {
@@ -255,6 +255,8 @@ public final class GameStateReader {
             List<Card> shown = new ArrayList<>();
             int count = 0;
             for (Card card : player.getCardsIn(zone, false)) {
+                // PlayerView omits internal effects from the zone itself, including its count.
+                if (!card.getRenderForUI()) continue;
                 count++;
                 if (canSee(card) || disclosed.contains(card.getView())) {
                     shown.add(card);
@@ -428,6 +430,7 @@ public final class GameStateReader {
         Set<Map<String, Object>> links = new LinkedHashSet<>();
         for (Card card : cards) {
             addLink(links, "paired_with", card, card.getPairedWith());
+            addLink(links, "prepared_spell", card, card.getPreparedSpell());
             addLink(links, "exiled_with", card, card.getExiledWith());
             for (Card exiled : Iterables.concat(card.getExiledCards(), card.getUntilLeavesBattlefield(),
                     card.getImprintedCards(), card.getEncodedCards())) {
@@ -500,6 +503,7 @@ public final class GameStateReader {
         if (card.isSolved()) result.add("solved");
         if (card.isSaddled()) result.add("saddled");
         if (card.getTimesCrewedThisTurn() > 0) result.add("crewed");
+        if (card.isInPlay() && card.isUnearthed()) result.add("unearthed");
         if (card.isManifested()) result.add("manifested");
         if (card.isCloaked()) result.add("cloaked");
         return result;

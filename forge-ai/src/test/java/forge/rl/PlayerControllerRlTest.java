@@ -6,6 +6,7 @@ import forge.game.ability.AbilityKey;
 import forge.game.ability.AbilityUtils;
 import forge.game.card.CardCollection;
 import forge.game.player.Player;
+import forge.game.player.PlayerCollection;
 import forge.game.player.PlayerController;
 import forge.game.trigger.WrappedAbility;
 import forge.game.undo.UndoManager;
@@ -26,6 +27,24 @@ public class PlayerControllerRlTest {
             if (value.equals(actions.get(i).get(field))) return i;
         }
         throw new AssertionError("Missing " + field + " = " + value + " in " + actions);
+    }
+
+    @Test
+    public void graveyardLandOptionsFollowPermissionOrder() {
+        var duel = create((state, actions) -> {
+            assertEquals(actions.stream().filter(a -> "land".equals(a.get("kind"))).count(), 2L);
+            return index(actions, "land");
+        });
+        var player = duel.actor();
+        var first = duel.add(player, ZoneType.Battlefield, "Icetill Explorer");
+        var second = duel.add(player, ZoneType.Battlefield, "Icetill Explorer");
+        var land = duel.add(player, ZoneType.Graveyard, "Fabled Passage");
+        duel.game().getAction().checkStaticAbilities();
+        var permission = duel.choose().get(0).getMayPlay();
+        assertSame(permission.getHostCard(), first);
+        land.removeMayPlay(permission);
+        land.setMayPlay(new PlayerCollection(player), false, null, false, true, permission);
+        assertSame(duel.choose().get(0).getMayPlay().getHostCard(), second);
     }
 
     @Test
